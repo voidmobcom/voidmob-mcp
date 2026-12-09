@@ -55,7 +55,7 @@ Unless the owner set optional spending limits on the key, it can spend the whole
 
 ## Two ways to call
 
-**MCP (preferred).** If tools such as `get_account`, `search_sms_services` or `rent_number` are available, the VoidMob MCP server is configured: use its tools, with the same money rules. It is hosted at `https://mcp.voidmob.com/mcp` (sign in with a VoidMob account), or run locally with `npx -y @voidmob/mcp@2.1.0` (pin a version you have reviewed; source and client configs: https://github.com/voidmobcom/voidmob-mcp) and `VOIDMOB_API_KEY` in the server's environment.
+**MCP (preferred).** If tools such as `get_account`, `search_sms_services` or `rent_number` are available, the VoidMob MCP server is configured: use its tools, with the same money rules. It is hosted at `https://mcp.voidmob.com/mcp` (sign in with a VoidMob account), or run locally with `npx -y @voidmob/mcp@2.2.0` (pin a version you have reviewed; source and client configs: https://github.com/voidmobcom/voidmob-mcp) and `VOIDMOB_API_KEY` in the server's environment.
 
 | Flow | MCP tools |
 |---|---|
