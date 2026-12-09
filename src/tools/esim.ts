@@ -55,7 +55,7 @@ export const searchEsimPlansHandler = (ctx: ToolContext) =>
       return structuredOk(
         data.next_cursor
           ? "No plans on this page matched your filters. More plans are available - pass cursor to see the next page."
-          : "No eSIM plans matched your filters. Try fewer filters or a region search (e.g. query='Europe').",
+          : "No eSIM plans matched your filters. Try fewer filters, or a country or region name as query (e.g. query='Japan' or query='Europe').",
         { esim_plans: [], next_cursor: data.next_cursor },
       );
     }
@@ -286,7 +286,10 @@ export function registerEsimTools(server: McpServer, ctx: ToolContext) {
       min_days: z.number().int().min(0).optional(),
       has_5g: z.boolean().optional(),
       has_hotspot: z.boolean().optional(),
-      query: z.string().optional().describe("Substring search on plan title (e.g. 'Europe')"),
+      query: z.string().optional().describe(
+        "Case-insensitive substring of the plan name. A plan is named after the countries it covers " +
+        "('Japan', 'Australia, New Zealand') or its region ('Europe · 36 countries'), so search a country or region name (e.g. 'Japan', 'Europe')",
+      ),
       limit: z.number().int().min(1).max(50).default(20),
       cursor: z.string().optional(),
     },

@@ -192,7 +192,10 @@ export const EsimProductFeatures = z.object({
 
 export const EsimProduct = z.object({
   id: z.string(),
+  // The plan's name, from the countries it covers: "Japan", "Australia, New
+  // Zealand", "Europe · 36 countries". full_title adds the size: "Japan · 15 GB · 30 days".
   title: z.string(),
+  full_title: z.string().optional(),
   countries: z.array(z.string()),
   region: z.string().nullable(),
   country_count: z.number().int(),

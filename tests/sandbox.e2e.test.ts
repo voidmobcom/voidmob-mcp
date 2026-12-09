@@ -109,6 +109,25 @@ describe("sandbox e2e (every tool resolves against the mock)", () => {
     expect(text).toContain("Total:");
   });
 
+  it("eSIM plans are named from their coverage, and the search matches the name in any case", async () => {
+    const titles = async (query: string) =>
+      (sc(okResult(await searchEsimPlansHandler(ctx)({ query }))).esim_plans as Array<{ title: string }>).map((p) => p.title);
+    expect(await titles("japan")).toEqual(["Japan"]);
+    expect(await titles("EUROPE")).toEqual(["Europe · 10 countries"]);
+    expect(await titles("Special")).toEqual([]);
+    const all = sc(okResult(await searchEsimPlansHandler(ctx)({}))).esim_plans as Array<Record<string, unknown>>;
+    expect(all.find((p) => p.id === "prod_jp_3gb_15d")).toMatchObject({ title: "Japan", full_title: "Japan · 3 GB · 15 days" });
+    expect(all.find((p) => p.id === "prod_global_unl_7d")).toMatchObject({ full_title: "Global · 8 countries · Unlimited · 7 days" });
+
+    // A top-up is named from the eSIM's coverage; usage packages read like full_title.
+    const id = sc(okResult(await purchaseEsimHandler(ctx)({ plan_id: "prod_jp_3gb_15d", max_price_cents: 1100 }))).esim.id as string;
+    const topups = sc(okResult(await topupEsimHandler(ctx)({ esim_id: id }))).topups as Array<Record<string, unknown>>;
+    expect(topups[0]).toMatchObject({ title: "Japan", full_title: "Japan · 5 GB · 30 days", countries: ["JP"] });
+    okResult(await topupEsimHandler(ctx)({ esim_id: id, topup_product_id: "prod_topup_5gb", max_price_cents: 1400 }));
+    const usage = sc(okResult(await getEsimStatusHandler(ctx)({ esim_id: id }))).usage as { packages: Array<{ name: string }> };
+    expect(usage.packages.map((p) => p.name)).toEqual(["Japan · 3 GB · 15 days", "Japan · 5 GB · 30 days"]);
+  });
+
   it("proxy lifecycle + lists", async () => {
     const prx = okResult(await purchaseProxyHandler(ctx)({ plan_id: "plan_US5GB30D", max_price_cents: 1800 }));
     const id = sc(prx).proxy.id as string;

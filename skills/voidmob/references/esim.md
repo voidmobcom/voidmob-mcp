@@ -14,14 +14,15 @@ curl -sS -m 30 -H "$H" "$API/esim_products?region=europe&min_data_gb=5&min_valid
 curl -sS -m 30 -H "$H" "$API/esim_products/prod_ABC123"     # one plan, fresh price
 ```
 
-Filters: `countries` (comma-separated ISO codes, any case; plans covering at least one), `region` (`global`, `europe`, `asia`, `americas`, `africa`, `oceania`), `unlimited`, `min_data_gb`, `max_data_gb`, `min_validity_days`, `max_validity_days`, `supports_topup`, `has_5g`, `has_calls`, `search` (title substring), `sort` (`price_asc` default, `price_desc`, `data_desc`, `validity_desc`), `limit` (1-100, default 50), `cursor`.
+Filters: `countries` (comma-separated ISO codes, any case; plans covering at least one), `region` (`global`, `europe`, `asia`, `americas`, `africa`, `oceania`), `unlimited`, `min_data_gb`, `max_data_gb`, `min_validity_days`, `max_validity_days`, `supports_topup`, `has_5g`, `has_calls`, `search` (case-insensitive substring of the plan name, so a country or region name: `search=japan`, `search=europe`), `sort` (`price_asc` default, `price_desc`, `data_desc`, `validity_desc`), `limit` (1-100, default 50), `cursor`.
 
 Each entry in `data.products` (or `data.product`):
 
 | Field | Meaning |
 |---|---|
 | `id` | `prod_...`, pass as `product_id` |
-| `title` | Plan name |
+| `title` | Plan name, from the countries it covers: `Japan`, `Australia, New Zealand`, `Europe · 36 countries` |
+| `full_title` | The name with data and validity: `Japan · 15 GB · 30 days` |
 | `countries`, `country_count`, `region` | Coverage |
 | `data_limit_gb`, `data_unlimited` | Allowance |
 | `validity_days` | Days valid, counted from activation |
@@ -67,7 +68,7 @@ Give the user the QR image or the LPA string (or SM-DP+ address and activation c
 curl -sS -m 30 -H "$H" "$API/esims/esim_01HX9JKQP4M7YRVNBWCZ/usage"
 ```
 
-`data.usage.esim_status` is the carrier-side state (`available` = installed, not used yet; `in_use`). `data.usage.packages[]`: `name`, `total_gb`, `used_gb`, `remaining_gb`, `percent_used`, `activation_date`, `expiration_date`. `503 USAGE_UNAVAILABLE` is transient; retry later.
+`data.usage.esim_status` is the carrier-side state (`available` = installed, not used yet; `in_use`). `data.usage.packages[]`: `name` (like `full_title`: `Japan · 15 GB · 30 days`), `total_gb`, `used_gb`, `remaining_gb`, `percent_used`, `activation_date`, `expiration_date`. `503 USAGE_UNAVAILABLE` is transient; retry later.
 
 ## Top-ups
 
@@ -75,7 +76,7 @@ curl -sS -m 30 -H "$H" "$API/esims/esim_01HX9JKQP4M7YRVNBWCZ/usage"
 curl -sS -m 30 -H "$H" "$API/esims/esim_01HX9JKQP4M7YRVNBWCZ/topups"
 ```
 
-`data.supports_topup` and `data.topups` (same shape as products). To buy one (charges the balance, ask first):
+`data.supports_topup` and `data.topups` (same shape as products, each named from the countries it covers). To buy one (charges the balance, ask first):
 
 ```bash
 IDEM=$(uuidgen 2>/dev/null || openssl rand -hex 16); echo "Idempotency-Key: $IDEM"

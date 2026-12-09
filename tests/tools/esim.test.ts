@@ -14,7 +14,8 @@ import { toolContext } from "../../src/tools/context.js";
 function productFixture(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     id: "esim_product_jp7d",
-    title: "Japan 5GB / 7 days",
+    title: "Japan",
+    full_title: "Japan · 5 GB · 7 days",
     countries: ["JP"],
     region: "Asia",
     country_count: 1,
@@ -66,7 +67,7 @@ function usageFixture(overrides: Partial<Record<string, unknown>> = {}) {
     esim_status: "completed",
     packages: [
       {
-        name: "Plan A",
+        name: "Japan · 5 GB · 7 days",
         total_mb: 5120,
         total_gb: 5,
         used_mb: 250,
@@ -106,13 +107,15 @@ describe("search_esim_plans", () => {
     expect(res.isError).toBeFalsy();
     const t = res.content[0];
     if (t.type !== "text") throw new Error("text");
-    expect(t.text).toContain("Japan 5GB / 7 days");
+    expect(t.text).toContain("Japan (esim_product_jp7d)");
     expect(t.text).toContain("JP");
     expect(t.text).toContain("$9.99");
     const plans = res.structuredContent?.esim_plans as Array<Record<string, unknown>>;
     expect(plans).toHaveLength(1);
     // Full plan shape returned — no separate get_esim_plan_details tool needed
     expect(plans[0]).toMatchObject({
+      title: "Japan",
+      full_title: "Japan · 5 GB · 7 days",
       region: "Asia",
       country_count: 1,
       routing_location: "JP",
@@ -134,6 +137,29 @@ describe("search_esim_plans", () => {
     const t = res.content[0];
     if (t.type !== "text") throw new Error("text");
     expect(t.text).toContain("No eSIM plans matched");
+    expect(t.text).toContain("country or region name as query");
+  });
+
+  it("query is sent as the API's search on the plan name, and a plan without full_title still parses", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/esim_products?search=Europe&limit=20", {
+      status: 200,
+      headers: new Headers(),
+      body: {
+        success: true,
+        data: {
+          products: [productFixture({ id: "prod_eu", title: "Europe · 36 countries", full_title: undefined, region: "Europe", country_count: 36 })],
+          next_cursor: null,
+        },
+      },
+    });
+    const res = await searchEsimPlansHandler(toolContext(http))({ query: "Europe" });
+    expect(res.isError).toBeFalsy();
+    const t = res.content[0];
+    if (t.type !== "text") throw new Error("text");
+    expect(t.text).toContain("Europe · 36 countries (prod_eu)");
+    const plans = res.structuredContent?.esim_plans as Array<Record<string, unknown>>;
+    expect(plans[0].full_title).toBeUndefined();
   });
 
   it("surfaces upstream error with request_id", async () => {
@@ -295,8 +321,8 @@ describe("get_esim_status", () => {
     expect(t.text).toContain("Package 1: 5120 MB / 5120 MB used (100%), 0 MB left");
     expect(t.text).toContain("Package 2: 1024 MB / 3072 MB used (33.3%), 2048 MB left, 2026-05-25 to 2026-06-01");
     expect(t.text).toContain("Total:     6144 MB / 8192 MB used, 2048 MB left");
-    // Carrier-supplied package names stay out of the text.
-    expect(t.text).not.toContain("Plan A");
+    // Package names stay out of the text.
+    expect(t.text).not.toContain("Japan · 5 GB · 7 days");
   });
 
   it("prints the LPA string built from smdp_address + activation_code", async () => {
@@ -353,8 +379,8 @@ describe("topup_esim", () => {
         data: {
           supports_topup: true,
           topups: [
-            productFixture({ id: "esim_topup_jp_3gb", title: "Japan +3GB", price_cents: 599, data_limit_gb: 3 }),
-            productFixture({ id: "esim_topup_jp_10gb", title: "Japan +10GB", price_cents: 1499, data_limit_gb: 10 }),
+            productFixture({ id: "esim_topup_jp_3gb", full_title: "Japan · 3 GB · 7 days", price_cents: 599, data_limit_gb: 3 }),
+            productFixture({ id: "esim_topup_jp_10gb", full_title: "Japan · 10 GB · 7 days", price_cents: 1499, data_limit_gb: 10 }),
           ],
         },
       },
@@ -364,8 +390,8 @@ describe("topup_esim", () => {
     expect(http.history).toHaveLength(1);
     const t = res.content[0];
     if (t.type !== "text") throw new Error("text");
-    expect(t.text).toContain("Japan +3GB");
-    expect(t.text).toContain("Japan +10GB");
+    expect(t.text).toContain("Japan (esim_topup_jp_3gb) - 3.0 GB, 7 days, $5.99");
+    expect(t.text).toContain("Japan (esim_topup_jp_10gb) - 10.0 GB, 7 days, $14.99");
     expect((res.structuredContent?.topups as unknown[])).toHaveLength(2);
   });
 

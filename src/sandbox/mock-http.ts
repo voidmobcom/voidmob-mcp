@@ -98,13 +98,29 @@ const esimFeatures = (over: Partial<EsimProduct["features"]> = {}): EsimProduct[
   ...over,
 });
 
+// Plan names as the live catalog builds them: the countries a plan covers
+// ("USA", "Japan"), or a region with its country count ("Europe · 10
+// countries"). full_title, and a usage package's name, add the data and the
+// validity: "Japan · 3 GB · 15 days".
+const planFullTitle = (title: string, size: { data_limit_gb: number | null; data_unlimited: boolean; validity_days: number }): string =>
+  [title, size.data_unlimited ? "Unlimited" : `${size.data_limit_gb} GB`, `${size.validity_days} ${size.validity_days === 1 ? "day" : "days"}`].join(" · ");
+
+const esimPlan = (p: Omit<EsimProduct, "full_title">): EsimProduct => ({ ...p, full_title: planFullTitle(p.title, p) });
+
 const ESIM_PRODUCTS: EsimProduct[] = [
-  { id: "prod_us_5gb_30d", title: "USA 5GB 30 days", countries: ["US"], region: null, country_count: 1, routing_location: "US", data_limit_gb: 5, data_unlimited: false, validity_days: 30, features: esimFeatures(), price_cents: 1500, currency: "USD" },
-  { id: "prod_eu_10gb_30d", title: "Europe 10GB 30 days", countries: ["FR", "DE", "ES", "IT", "NL", "PT", "BE", "AT", "IE", "SE"], region: "Europe", country_count: 10, routing_location: "DE", data_limit_gb: 10, data_unlimited: false, validity_days: 30, features: esimFeatures(), price_cents: 2600, currency: "USD" },
-  { id: "prod_jp_3gb_15d", title: "Japan 3GB 15 days", countries: ["JP"], region: null, country_count: 1, routing_location: "JP", data_limit_gb: 3, data_unlimited: false, validity_days: 15, features: esimFeatures({ has_hotspot: false }), price_cents: 1100, currency: "USD" },
-  { id: "prod_global_unl_7d", title: "Global Unlimited 7 days", countries: ["US", "GB", "FR", "DE", "JP", "AU", "BR", "ZA"], region: "Global", country_count: 8, routing_location: null, data_limit_gb: null, data_unlimited: true, validity_days: 7, features: esimFeatures(), price_cents: 3200, currency: "USD" },
-  { id: "prod_topup_5gb", title: "Top-up 5GB", countries: [], region: null, country_count: 0, routing_location: null, data_limit_gb: 5, data_unlimited: false, validity_days: 30, features: esimFeatures(), price_cents: 1400, currency: "USD" },
+  esimPlan({ id: "prod_us_5gb_30d", title: "USA", countries: ["US"], region: null, country_count: 1, routing_location: "US", data_limit_gb: 5, data_unlimited: false, validity_days: 30, features: esimFeatures(), price_cents: 1500, currency: "USD" }),
+  esimPlan({ id: "prod_eu_10gb_30d", title: "Europe · 10 countries", countries: ["FR", "DE", "ES", "IT", "NL", "PT", "BE", "AT", "IE", "SE"], region: "Europe", country_count: 10, routing_location: "DE", data_limit_gb: 10, data_unlimited: false, validity_days: 30, features: esimFeatures(), price_cents: 2600, currency: "USD" }),
+  esimPlan({ id: "prod_jp_3gb_15d", title: "Japan", countries: ["JP"], region: null, country_count: 1, routing_location: "JP", data_limit_gb: 3, data_unlimited: false, validity_days: 15, features: esimFeatures({ has_hotspot: false }), price_cents: 1100, currency: "USD" }),
+  esimPlan({ id: "prod_global_unl_7d", title: "Global · 8 countries", countries: ["US", "GB", "FR", "DE", "JP", "AU", "BR", "ZA"], region: "Global", country_count: 8, routing_location: null, data_limit_gb: null, data_unlimited: true, validity_days: 7, features: esimFeatures(), price_cents: 3200, currency: "USD" }),
+  // Listed per eSIM by its top-ups route, named from that eSIM's coverage.
+  esimPlan({ id: "prod_topup_5gb", title: "International", countries: [], region: null, country_count: 0, routing_location: null, data_limit_gb: 5, data_unlimited: false, validity_days: 30, features: esimFeatures(), price_cents: 1400, currency: "USD" }),
 ];
+
+/** The catalog plan an eSIM order was bought from; a top-up order covers its eSIM's countries, so it reads the base plan. */
+const esimBasePlan = (esim: Esim, esims: Map<string, Esim>): EsimProduct | undefined => {
+  const base = esim.parent_order_id ? esims.get(esim.parent_order_id) ?? esim : esim;
+  return ESIM_PRODUCTS.find((p) => p.id === base.product_id);
+};
 
 const PROXY_PLANS: ProxyPlan[] = [
   { id: "plan_US5GB30D", name: "US Mobile 5GB", type: "shared", country: "US", country_name: "United States", data_gb: 5, duration_days: 30, period: "monthly", quoted_price_cents: 1800, available: true },
@@ -670,6 +686,8 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
         // top-ups), whichever order id is asked about.
         const baseId = esim.parent_order_id ?? esim.id;
         const chain = [...db.esims.values()].filter((e) => e.id === baseId || e.parent_order_id === baseId);
+        // Each package is named like a catalog full_title, from its order's own size.
+        const title = esimBasePlan(esim, db.esims)?.title ?? "International";
         const usage: EsimUsage = {
           esim_id: baseId,
           esim_status: "in_use",
@@ -679,7 +697,7 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
             // Only the first package has been used so far; top-ups are queued.
             const usedMb = i === 0 ? Math.min(totalMb, rnd(0, Math.floor(totalMb * 0.6))) : 0;
             return {
-              name: order.is_topup ? `Top-up ${i}` : "Base plan",
+              name: planFullTitle(title, order),
               total_mb: totalMb,
               total_gb: totalGb,
               used_mb: usedMb,
@@ -695,7 +713,11 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
         return ok({ usage });
       }
       if (seg[3] === "topups" && method === "GET") {
-        const topups = ESIM_PRODUCTS.filter((p) => p.id.startsWith("prod_topup"));
+        // A top-up covers the countries of the eSIM it is added to, and is named from them.
+        const base = esimBasePlan(esim, db.esims);
+        const topups = ESIM_PRODUCTS.filter((p) => p.id.startsWith("prod_topup")).map((p) =>
+          base ? esimPlan({ ...p, title: base.title, countries: base.countries, region: base.region, country_count: base.country_count }) : p,
+        );
         return ok({ supports_topup: true, topups });
       }
       if (seg[3] === "topups" && method === "POST") {
