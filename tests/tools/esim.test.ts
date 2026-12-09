@@ -325,6 +325,32 @@ describe("get_esim_status", () => {
     expect(t.text).not.toContain("Japan · 5 GB · 7 days");
   });
 
+  it("an unlimited plan's usage (size fields null) reads as used data, not a parse error; a limited one beside it is unchanged", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/esims/esim_abc", {
+      status: 200,
+      headers: new Headers(),
+      body: { success: true, data: { esim: esimFixture({ data_limit_gb: null, data_unlimited: true }) } },
+    });
+    const base = usageFixture().packages[0];
+    const unlimited = { ...base, total_mb: null, total_gb: null, remaining_mb: null, remaining_gb: null, percent_used: null, used_mb: 3500, used_gb: 3.42 };
+    http.expect("GET", "/v1/esims/esim_abc/usage", {
+      status: 200,
+      headers: new Headers(),
+      body: { success: true, data: { usage: usageFixture({ packages: [unlimited, base] }) } },
+    });
+    const res = await getEsimStatusHandler(toolContext(http))({ esim_id: "esim_abc" });
+    expect(res.isError).toBeFalsy();
+    const t = res.content[0];
+    if (t.type !== "text") throw new Error("text");
+    expect(t.text).toContain("Data:        Unlimited");
+    expect(t.text).toContain("Package 1: 3500 MB used (unlimited), 2026-05-21 to 2026-05-28");
+    expect(t.text).toContain("Package 2: 250 MB / 5120 MB used (4.9%), 4870 MB left, 2026-05-21 to 2026-05-28");
+    expect(t.text).toContain("Total:     3750 MB used (unlimited)");
+    expect(t.text).not.toContain("unexpected response");
+    expect((res.structuredContent?.usage as { packages: unknown[] }).packages[0]).toMatchObject({ total_mb: null, percent_used: null, used_mb: 3500 });
+  });
+
   it("prints the LPA string built from smdp_address + activation_code", async () => {
     const http = createMockHttpClient();
     http.expect("GET", "/v1/esims/esim_abc", {

@@ -232,15 +232,16 @@ export const Esim = z.object({
 });
 export type Esim = z.infer<typeof Esim>;
 
+// On an unlimited plan the size fields are null; used_mb still counts.
 export const EsimUsagePackage = z.object({
   name: z.string(),
-  total_mb: z.number(),
-  total_gb: z.number(),
+  total_mb: z.number().nullable(),
+  total_gb: z.number().nullable(),
   used_mb: z.number(),
   used_gb: z.number(),
-  remaining_mb: z.number(),
-  remaining_gb: z.number(),
-  percent_used: z.number(),
+  remaining_mb: z.number().nullable(),
+  remaining_gb: z.number().nullable(),
+  percent_used: z.number().nullable(),
   activation_date: z.string().nullable(),
   expiration_date: z.string().nullable(),
 });

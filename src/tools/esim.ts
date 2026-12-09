@@ -139,13 +139,19 @@ function usageLines(usage: EsimUsageT | null): string[] {
   const lines = [`  Usage (${usage.packages.length} package${usage.packages.length === 1 ? "" : "s"}):`];
   usage.packages.forEach((p, i) => {
     const window = [p.activation_date?.slice(0, 10), p.expiration_date?.slice(0, 10)].filter(Boolean).join(" to ");
-    lines.push(
-      `    Package ${i + 1}: ${mb(p.used_mb)} / ${mb(p.total_mb)} used (${p.percent_used}%), ${mb(p.remaining_mb)} left${window ? `, ${window}` : ""}`,
-    );
+    // An unlimited plan has no size: only what was used.
+    const amount = p.total_mb === null
+      ? `${mb(p.used_mb)} used (unlimited)`
+      : `${mb(p.used_mb)} / ${mb(p.total_mb)} used (${p.percent_used}%), ${mb(p.remaining_mb ?? 0)} left`;
+    lines.push(`    Package ${i + 1}: ${amount}${window ? `, ${window}` : ""}`);
   });
   const used = usage.packages.reduce((s, p) => s + p.used_mb, 0);
-  const total = usage.packages.reduce((s, p) => s + p.total_mb, 0);
-  const remaining = usage.packages.reduce((s, p) => s + p.remaining_mb, 0);
+  if (usage.packages.some((p) => p.total_mb === null)) {
+    lines.push(`    Total:     ${mb(used)} used (unlimited)`);
+    return lines;
+  }
+  const total = usage.packages.reduce((s, p) => s + (p.total_mb ?? 0), 0);
+  const remaining = usage.packages.reduce((s, p) => s + (p.remaining_mb ?? 0), 0);
   lines.push(`    Total:     ${mb(used)} / ${mb(total)} used, ${mb(remaining)} left`);
   return lines;
 }
