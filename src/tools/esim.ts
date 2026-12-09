@@ -55,7 +55,7 @@ export const searchEsimPlansHandler = (ctx: ToolContext) =>
       return structuredOk(
         data.next_cursor
           ? "No plans on this page matched your filters. More plans are available - pass cursor to see the next page."
-          : "No eSIM plans matched your filters. Try fewer filters or a region search (e.g. query='Europe').",
+          : "No eSIM plans matched your filters. Try fewer filters, or a country or region name as query (e.g. query='Japan' or query='Europe').",
         { esim_plans: [], next_cursor: data.next_cursor },
       );
     }
@@ -139,13 +139,19 @@ function usageLines(usage: EsimUsageT | null): string[] {
   const lines = [`  Usage (${usage.packages.length} package${usage.packages.length === 1 ? "" : "s"}):`];
   usage.packages.forEach((p, i) => {
     const window = [p.activation_date?.slice(0, 10), p.expiration_date?.slice(0, 10)].filter(Boolean).join(" to ");
-    lines.push(
-      `    Package ${i + 1}: ${mb(p.used_mb)} / ${mb(p.total_mb)} used (${p.percent_used}%), ${mb(p.remaining_mb)} left${window ? `, ${window}` : ""}`,
-    );
+    // An unlimited plan has no size: only what was used.
+    const amount = p.total_mb === null
+      ? `${mb(p.used_mb)} used (unlimited)`
+      : `${mb(p.used_mb)} / ${mb(p.total_mb)} used (${p.percent_used}%), ${mb(p.remaining_mb ?? 0)} left`;
+    lines.push(`    Package ${i + 1}: ${amount}${window ? `, ${window}` : ""}`);
   });
   const used = usage.packages.reduce((s, p) => s + p.used_mb, 0);
-  const total = usage.packages.reduce((s, p) => s + p.total_mb, 0);
-  const remaining = usage.packages.reduce((s, p) => s + p.remaining_mb, 0);
+  if (usage.packages.some((p) => p.total_mb === null)) {
+    lines.push(`    Total:     ${mb(used)} used (unlimited)`);
+    return lines;
+  }
+  const total = usage.packages.reduce((s, p) => s + (p.total_mb ?? 0), 0);
+  const remaining = usage.packages.reduce((s, p) => s + (p.remaining_mb ?? 0), 0);
   lines.push(`    Total:     ${mb(used)} / ${mb(total)} used, ${mb(remaining)} left`);
   return lines;
 }
@@ -286,7 +292,10 @@ export function registerEsimTools(server: McpServer, ctx: ToolContext) {
       min_days: z.number().int().min(0).optional(),
       has_5g: z.boolean().optional(),
       has_hotspot: z.boolean().optional(),
-      query: z.string().optional().describe("Substring search on plan title (e.g. 'Europe')"),
+      query: z.string().optional().describe(
+        "Case-insensitive substring of the plan name. A plan is named after the countries it covers " +
+        "('Japan', 'Australia, New Zealand') or its region ('Europe · 36 countries'), so search a country or region name (e.g. 'Japan', 'Europe')",
+      ),
       limit: z.number().int().min(1).max(50).default(20),
       cursor: z.string().optional(),
     },

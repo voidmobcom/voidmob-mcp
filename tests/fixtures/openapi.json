@@ -421,6 +421,7 @@
             "name": "search",
             "in": "query",
             "required": false,
+            "description": "Case-insensitive substring match against the plan name (`title`), e.g. `search=europe`.",
             "schema": {
               "type": "string"
             }
@@ -1213,13 +1214,35 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/RATE_LIMITED"
+            "description": "Too many requests - `RATE_LIMITED`, with `Retry-After`. Either a rate\nlimit, or new SMS numbers are paused on this account after several\nnumbers in a row were cancelled or expired without a code:\n`error.details.reason` is `sms_purchases_paused`,\n`error.details.retry_after_seconds` and `Retry-After` are the time\nleft. A pause lasts 1 hour, then 6 hours, then 24 hours for repeats;\na code received since the last one lowers the next. Every other\nendpoint and the numbers already held keep working, and the\n`Idempotency-Key` is not used up.\n",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/INTERNAL_ERROR"
           },
           "503": {
-            "$ref": "#/components/responses/SERVICE_OUT_OF_STOCK"
+            "$ref": "#/components/responses/SERVICE_OUT_OF_STOCK",
+            "description": "Service unavailable - `SERVICE_OUT_OF_STOCK`, or `SERVICE_UNAVAILABLE` with `error.details.reason` `sms_sales_paused` and `Retry-After` while SMS purchases (new numbers, re-rents and reuse) are paused on our side: nothing was charged, and the same request can be sent again after `Retry-After`."
           }
         }
       },
@@ -1708,6 +1731,10 @@
           },
           "429": {
             "$ref": "#/components/responses/REUSE_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/SERVICE_UNAVAILABLE",
+            "description": "Service unavailable - `SERVICE_UNAVAILABLE` with `error.details.reason` `sms_sales_paused` and `Retry-After` while SMS purchases (new numbers, re-rents and reuse) are paused on our side: nothing was charged, and the same request can be sent again after `Retry-After`. Branch on `error.details.reason`: any other 503 here is cached to its Idempotency-Key."
           }
         }
       }
@@ -1794,6 +1821,10 @@
           },
           "429": {
             "$ref": "#/components/responses/REUSE_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/SERVICE_UNAVAILABLE",
+            "description": "Service unavailable - `SERVICE_UNAVAILABLE` with `error.details.reason` `sms_sales_paused` and `Retry-After` while SMS purchases (new numbers, re-rents and reuse) are paused on our side: nothing was charged, and the same request can be sent again after `Retry-After`. Branch on `error.details.reason`: any other 503 here is cached to its Idempotency-Key."
           }
         }
       }
@@ -1895,13 +1926,34 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/RATE_LIMITED"
+            "description": "Too many requests - `RATE_LIMITED`, with `Retry-After`. Either a rate\nlimit, or new SMS numbers are paused on this account after several\nnumbers in a row were cancelled or expired without a code:\n`error.details.reason` is `sms_purchases_paused`,\n`error.details.retry_after_seconds` and `Retry-After` are the time\nleft. A pause lasts 1 hour, then 6 hours, then 24 hours for repeats;\na code received since the last one lowers the next. Every other\nendpoint and the numbers already held keep working, and the\n`Idempotency-Key` is not used up.\n",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/INTERNAL_ERROR"
           },
           "503": {
-            "description": "Service unavailable - SERVICE_OUT_OF_STOCK, PROVIDER_ERROR or PROVIDER_TIMEOUT.",
+            "description": "Service unavailable - SERVICE_OUT_OF_STOCK, PROVIDER_ERROR or PROVIDER_TIMEOUT, or `SERVICE_UNAVAILABLE` with `error.details.reason` `sms_sales_paused` and `Retry-After` while SMS purchases (new numbers, re-rents and reuse) are paused on our side: nothing was charged, and the same request can be sent again after `Retry-After`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2239,7 +2291,8 @@
             "$ref": "#/components/responses/INTERNAL_ERROR"
           },
           "503": {
-            "$ref": "#/components/responses/PROVIDER_ERROR"
+            "$ref": "#/components/responses/PROVIDER_ERROR",
+            "description": "Service unavailable - `PROVIDER_ERROR`, or `SERVICE_UNAVAILABLE` with `error.details.reason` `sms_sales_paused` and `Retry-After` while SMS purchases (new numbers, re-rents and reuse) are paused on our side: nothing was charged, and the same request can be sent again after `Retry-After`."
           }
         }
       }
@@ -3003,7 +3056,7 @@
             "$ref": "#/components/responses/PROXY_NOT_FOUND"
           },
           "409": {
-            "description": "Conflict - PRICE_MISMATCH (catalog or dedicated), PROXY_EXPIRED / PROXY_NOT_READY (still provisioning, or another renewal, extend or top-up is in progress on this proxy - nothing charged, retry with a new Idempotency-Key), or POOL_LAPSED / POOL_INSUFFICIENT_GB (pool-backed).",
+            "description": "Conflict - PRICE_MISMATCH (catalog or dedicated), PROXY_EXPIRED (the proxy has expired, or a Standard dedicated proxy can no longer be extended even before its `expires_at` - nothing charged, a retry cannot succeed), PROXY_NOT_READY (still provisioning, or another renewal, extend or top-up is in progress on this proxy - nothing charged, retry with a new Idempotency-Key), or POOL_LAPSED / POOL_INSUFFICIENT_GB / PROXY_PAUSED (pool-backed; PROXY_PAUSED = the sub-order is paused until its pool is extended).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3016,7 +3069,14 @@
             "$ref": "#/components/responses/NOT_SUPPORTED"
           },
           "503": {
-            "$ref": "#/components/responses/PROVISIONING_FAILED"
+            "description": "Service unavailable - PROVISIONING_FAILED (the renewal failed and was refunded in full), or SERVICE_UNAVAILABLE (Standard dedicated - the renewal could not be confirmed right now; nothing charged, retry later).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         }
       }
@@ -3099,7 +3159,7 @@
             "$ref": "#/components/responses/PROXY_NOT_FOUND"
           },
           "409": {
-            "description": "Conflict - PROXY_EXPIRED or PROXY_NOT_READY (turning auto-renew on).",
+            "description": "Conflict - PROXY_EXPIRED or PROXY_NOT_READY (turning auto-renew on), or PROXY_PAUSED (a pool sub-order paused until its pool is extended).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3193,7 +3253,7 @@
             "$ref": "#/components/responses/PROXY_NOT_FOUND"
           },
           "409": {
-            "description": "Conflict - PRICE_MISMATCH (catalog), PROXY_EXPIRED / PROXY_NOT_READY (still provisioning, or another renewal, extend or top-up is in progress on this proxy - nothing charged, retry with a new Idempotency-Key), or POOL_LAPSED / POOL_INSUFFICIENT_GB (pool-backed).",
+            "description": "Conflict - PRICE_MISMATCH (catalog), PROXY_EXPIRED / PROXY_NOT_READY (still provisioning, or another renewal, extend or top-up is in progress on this proxy - nothing charged, retry with a new Idempotency-Key), or POOL_LAPSED / POOL_INSUFFICIENT_GB / PROXY_PAUSED (pool-backed; PROXY_PAUSED = the sub-order is paused until its pool is extended).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3359,7 +3419,7 @@
           "Proxies"
         ],
         "summary": "Get or create the Flex mode gateway credentials",
-        "description": "Idempotent get-or-create for the package-level gateway used by Flex\nmode. First call provisions the credentials; subsequent calls return\nthe persisted credentials without additional work.\n\nRequires the package to be `status: active` (else `409 PROXY_NOT_READY`).\n\nOnce provisioned, geo / session / rotation are controlled per request\nvia underscore-prefixed username parameters: `_c_<iso>`, `_sd_<id>`,\n`_city_<name>`, `_asn_<n>`, `_zip_<code>`, `_s_<id>`, `_ttl_<duration>`,\n`_rotm_<0|1|2>`. See the proxies docs reference for the full parameter\nlist and chaining rules.\n",
+        "description": "Idempotent get-or-create for the package-level gateway used by Flex\nmode. First call provisions the credentials; subsequent calls return\nthe persisted credentials without additional work.\n\nRequires the package to be `status: active` (else `409 PROXY_NOT_READY`).\n\nOnce provisioned, geo / session / rotation are controlled per request\nvia underscore-prefixed username parameters: `_c_<iso>`, `_sd_<id>`,\n`_city_<name>`, `_asn_<n>`, `_zip_<code>`, `_s_<id>`, `_ttl_<duration>`,\n`_rotm_<0|1|2>`.\n\nParameters chain in any order after the base username. Examples, with\n`<login>` the username in `gateway.username`:\n\n- `<login>_c_US` - a new US IP on every request\n- `<login>_c_US_asn_21928` - a US carrier by its ASN, with no state or city\n- `<login>_c_US_s_worker1_ttl_5m` - one US IP kept for 5 minutes per session ID\n\n`_sd_<id>` and `_isp_<id>` take numeric IDs. `_asn_<n>` takes the carrier's\nASN. `_zip_<code>` needs `_c_<iso>`. Country codes are uppercase and city\nnames use hyphens for spaces (`New-York`).\n",
         "parameters": [
           {
             "name": "id",
@@ -3482,7 +3542,7 @@
             "$ref": "#/components/responses/PROXY_NOT_FOUND"
           },
           "409": {
-            "description": "Conflict - PROXY_NOT_READY, PROXY_LIST_LIMIT_EXCEEDED, or PROXY_NETWORK_UNAVAILABLE (the requested IP whitelist overlaps an address already in use on another list).",
+            "description": "Conflict - PROXY_NOT_READY, PROXY_LIST_LIMIT_EXCEEDED, PROXY_NETWORK_UNAVAILABLE (the requested IP whitelist overlaps an address already in use on another list), or PROXY_PAUSED (a pool sub-order paused until its pool is extended).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3822,7 +3882,7 @@
           "Proxy pools"
         ],
         "summary": "Extend a GB pool at its current rate (self-serve)",
-        "description": "Adds `gb` at the pool's current `price_per_gb_cents` and pushes\n`valid_until` forward by `self_extend.adds_days` (from now if the pool\nhad lapsed). Charged to the wallet. Refused when self-serve extension\nis disabled or `gb` is under `self_extend.min_gb`. Works on a lapsed\npool - this is how a reseller reactivates one.\n",
+        "description": "Adds `gb` at the pool's current `price_per_gb_cents` and pushes\n`valid_until` forward by `self_extend.adds_days` (from now if the pool\nhad lapsed). Charged to the wallet. Refused when self-serve extension\nis disabled or `gb` is under `self_extend.min_gb`. Works on a lapsed\npool - this is how a reseller reactivates one; its paused sub-orders\nresume right after (`proxy_pool.resumed`).\n",
         "parameters": [
           {
             "name": "id",
@@ -4329,7 +4389,7 @@
           "Geo"
         ],
         "summary": "Cascading geo data for mobile proxy targeting",
-        "description": "Hierarchical geo lookup:\n\n- No params - countries with `available_nodes`\n- `?country=X` - regions in that country\n- `?country=X&region=Y` - cities in that region\n- `?country=X&region=Y&city=Z` - ISPs in that city\n\nResponse is public-cacheable for 5 minutes.\n",
+        "description": "Hierarchical geo lookup:\n\n- No params - countries with `available_nodes`\n- `?country=X` - regions in that country, each with `sd_id`, the number a Flex username targets the region by (`_sd_<id>`)\n- `?country=X&region=Y` - cities in that region\n- `?country=X&region=Y&city=Z` - ISPs in that city\n\nResponse is public-cacheable for 5 minutes.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/CountryQuery"
@@ -4400,7 +4460,7 @@
                                 "regions": {
                                   "type": "array",
                                   "items": {
-                                    "$ref": "#/components/schemas/GeoNode"
+                                    "$ref": "#/components/schemas/GeoRegion"
                                   }
                                 }
                               }
@@ -4441,6 +4501,84 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED"
+          }
+        }
+      }
+    },
+    "/geo/carriers": {
+      "get": {
+        "operationId": "listGeoCarriers",
+        "tags": [
+          "Geo"
+        ],
+        "summary": "Mobile carriers of a country with the numbers Flex mode targets them by",
+        "description": "Every mobile carrier in a country, one entry per carrier name and network.\n\n- `asn` - the network number. Add `_asn_<asn>` to a Flex username to target the whole\n  network, which can hold more than one carrier name (for example a brand's home\n  internet and wireless lines).\n- `isp_ids` - the numbers for this one carrier name. Add `_isp_<id>` to a Flex username\n  to target just that name. Empty when no number is known; two or more when the name is\n  listed twice - use the first and fall back to the other.\n\nA carrier name can appear under more than one `asn`. Combine with a country in the\nusername: `<login>_c_US_isp_<id>`. See the Flex username syntax in the proxies guide.\n\nResponse is public-cacheable for 5 minutes.\n",
+        "parameters": [
+          {
+            "name": "country",
+            "in": "query",
+            "required": true,
+            "description": "ISO-3166-1 alpha-2 country code, any case.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z]{2}$",
+              "example": "us"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The carriers of the country, most available nodes first.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "carriers"
+                          ],
+                          "properties": {
+                            "carriers": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/GeoCarrier"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/VALIDATION_ERROR"
           },
           "401": {
             "$ref": "#/components/responses/UNAUTHENTICATED"
@@ -5067,7 +5205,7 @@
             "$ref": "#/components/responses/RATE_LIMITED"
           },
           "503": {
-            "description": "Service unavailable - SERVICE_OUT_OF_STOCK, PROVIDER_ERROR or PROVIDER_TIMEOUT.",
+            "description": "Service unavailable - SERVICE_OUT_OF_STOCK, PROVIDER_ERROR or PROVIDER_TIMEOUT, or `SERVICE_UNAVAILABLE` with `error.details.reason` `sms_sales_paused` and `Retry-After` while SMS purchases (new numbers, re-rents and reuse) are paused on our side: nothing was charged, and the same request can be sent again after `Retry-After`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5982,6 +6120,63 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProxyPoolEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Acknowledged."
+          }
+        }
+      }
+    },
+    "proxy_pool.expired": {
+      "post": {
+        "summary": "Fired once, at the first hourly check after a pool's valid_until at which it has a sub-order active or provisioning; its sub-orders pause at proxies_pause_at unless the pool is extended.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyPoolLapseEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Acknowledged."
+          }
+        }
+      }
+    },
+    "proxy_pool.paused": {
+      "post": {
+        "summary": "Fired once, when the grace period has ended and the first of the pool's sub-orders are paused; paused_proxies counts those paused by then.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyPoolLapseEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Acknowledged."
+          }
+        }
+      }
+    },
+    "proxy_pool.resumed": {
+      "post": {
+        "summary": "Fired once per run that resumed at least one paused sub-order (after an extension, or at a later hourly check); one extension can send it more than once.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyPoolLapseEvent"
               }
             }
           }
@@ -7513,6 +7708,10 @@
           "status": {
             "$ref": "#/components/schemas/ProxyStatus"
           },
+          "paused": {
+            "type": "boolean",
+            "description": "True for a pool-backed sub-order paused because its pool lapsed\nand its grace period ended: traffic is stopped and every\nPOST, PATCH or DELETE on the proxy answers 409 PROXY_PAUSED\nuntil the pool is extended (GET requests keep working).\n`status` stays `active` meanwhile, and `expires_at` keeps\ncounting. Always false for a catalog purchase.\n"
+          },
           "type": {
             "type": "string",
             "enum": [
@@ -7627,6 +7826,20 @@
             ],
             "description": "Customer-facing rotation URL for dedicated proxies. A simple GET\nrequest to this URL rotates the exit IP, no auth header needed.\nDesigned for anti-detect browser tools (AdsPower, GoLogin,\nDolphin) that accept a \"rotation URL\" field. Null for shared\n(gb) proxies. The same 60s per-proxy cooldown applies as\n`POST /v1/proxies/:id/rotate_ip`. Regenerable from the\ndashboard if leaked.\n"
           },
+          "features": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "5g",
+                "ipv6",
+                "openvpn",
+                "udp"
+              ]
+            },
+            "description": "What the plan includes beyond HTTP and SOCKS5; shown per plan. Dedicated proxies only; absent on mobile/GB packages. Always in the order 5g, ipv6, openvpn, udp."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -7724,6 +7937,20 @@
             ],
             "description": "Standard dedicated plans only. Region the device sits in; null if the plan takes any region."
           },
+          "features": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "5g",
+                "ipv6",
+                "openvpn",
+                "udp"
+              ]
+            },
+            "description": "What the plan includes beyond HTTP and SOCKS5; shown per plan. Standard dedicated plans only; absent on mobile/GB plans. Always in the order 5g, ipv6, openvpn, udp."
+          },
           "data_gb": {
             "type": [
               "integer",
@@ -7764,6 +7991,9 @@
           "valid_until",
           "status",
           "self_extend",
+          "grace_days",
+          "proxies_pause_at",
+          "proxies_paused",
           "created_at"
         ],
         "additionalProperties": false,
@@ -7823,6 +8053,21 @@
                 "description": "Days added to valid_until per extension."
               }
             }
+          },
+          "grace_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 90,
+            "description": "Days a lapsed pool's sub-orders keep running before they pause. 7 unless agreed otherwise."
+          },
+          "proxies_pause_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the pool's sub-orders pause if it is not extended: the later\nof valid_until and the proxy_pool.expired warning, plus\ngrace_days. A projection while the pool is active, and until the\nwarning is sent.\n"
+          },
+          "proxies_paused": {
+            "type": "boolean",
+            "description": "True once the pool's sub-orders have been paused, until the pool\nis extended or its terms move proxies_pause_at into the future.\nStays true after the paused sub-orders have expired.\n"
           },
           "created_at": {
             "type": "string",
@@ -7999,7 +8244,8 @@
           },
           "isp": {
             "type": "string",
-            "maxLength": 80
+            "maxLength": 80,
+            "description": "Carrier name as `GET /v1/geo` returns it. Needs `region` and `city`, else `400 PROXY_GEO_CONFLICT`. To target a carrier with only a country, use Flex mode with `GET /v1/geo/carriers`."
           },
           "zip": {
             "type": "string",
@@ -8102,6 +8348,66 @@
           }
         }
       },
+      "GeoRegion": {
+        "type": "object",
+        "required": [
+          "name",
+          "sd_id",
+          "available_nodes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "England"
+          },
+          "sd_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Number for `_sd_<id>` in a Flex username. Null when none is known.",
+            "example": 850
+          },
+          "available_nodes": {
+            "type": "integer"
+          }
+        }
+      },
+      "GeoCarrier": {
+        "type": "object",
+        "required": [
+          "name",
+          "asn",
+          "isp_ids",
+          "available_nodes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "T-Mobile USA"
+          },
+          "asn": {
+            "type": "integer",
+            "description": "Network number for `_asn_<asn>`.",
+            "example": 21928
+          },
+          "isp_ids": {
+            "type": "array",
+            "description": "Numbers for `_isp_<id>`. Empty when none is known; two or more when the name is listed twice.",
+            "items": {
+              "type": "integer"
+            },
+            "example": [
+              76506
+            ]
+          },
+          "available_nodes": {
+            "type": "integer"
+          }
+        }
+      },
       "GeoCountry": {
         "type": "object",
         "required": [
@@ -8149,6 +8455,9 @@
           "proxy_pool.low",
           "proxy_pool.expiring",
           "proxy_pool.extended",
+          "proxy_pool.expired",
+          "proxy_pool.paused",
+          "proxy_pool.resumed",
           "esim.created",
           "esim.provisioning_failed",
           "esim.topup_added",
@@ -8357,6 +8666,7 @@
           "speed",
           "speed_note",
           "activation_policy",
+          "start_within_months",
           "networks",
           "features",
           "price_cents",
@@ -8371,13 +8681,13 @@
           },
           "title": {
             "type": "string",
-            "description": "Plan name as the VoidMob dashboard shows it. Data and validity are not repeated in the name; read them from `data_limit_gb` / `data_unlimited` and `validity_days`.",
-            "example": "Europe"
+            "description": "Plan name, built from the countries the plan covers, as the VoidMob dashboard shows it: one country (\"Japan\", \"UK\"), two or three countries listed (\"Australia, New Zealand\"), or a region with its country count (\"Europe · 36 countries\"). Data, calls and validity are not part of the name; read them from `data_limit_gb` / `data_unlimited`, `features` and `validity_days`, or use `full_title`. `search` on the catalog matches this name.",
+            "example": "Europe · 36 countries"
           },
           "full_title": {
             "type": "string",
-            "description": "Plan name with its data allowance and validity, for listings that show one line per plan. Built from `title`, so the two always agree.",
-            "example": "Europe 10 GB - 30 Days"
+            "description": "Plan name with its data allowance, included minutes or calls, and validity, joined by \" · \", for listings that show one line per plan: \"Japan · 15 GB · 30 days\", \"Europe · 36 countries · Unlimited · 15 days\", \"UK · 10 GB · 200 min · 30 days\". Unlimited calls read \"Calls\" or \"Calls + SMS\". Built from `title`, so the two always agree.",
+            "example": "Europe · 36 countries · 10 GB · 30 days"
           },
           "countries": {
             "type": "array",
@@ -8402,7 +8712,7 @@
           "country_count": {
             "type": "integer",
             "description": "Number of countries covered.",
-            "example": 30
+            "example": 36
           },
           "routing_location": {
             "type": [
@@ -8451,6 +8761,14 @@
             "type": "string",
             "description": "When the plan's validity starts.",
             "example": "Package activates upon first data usage."
+          },
+          "start_within_months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Months after purchase by which the plan must start, or it expires unused. Null when not known.",
+            "example": 2
           },
           "networks": {
             "type": "array",
@@ -8823,8 +9141,8 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "Plan name, as the catalog's `full_title`.",
-            "example": "Europe 10 GB - 30 Days"
+            "description": "Plan name of this package with its data allowance and validity, in the format of the catalog's `full_title`. A top-up is named from its own coverage. Included call minutes are not listed.",
+            "example": "Europe · 36 countries · 10 GB · 30 days"
           },
           "total_mb": {
             "type": [
@@ -9261,7 +9579,7 @@
           "min_amount_cents": {
             "type": "integer",
             "description": "The smallest deposit in this coin, in USD cents.",
-            "example": 5000
+            "example": 2500
           },
           "max_amount_cents": {
             "type": "integer",
@@ -9306,6 +9624,7 @@
           "PROXY_LIST_LIMIT_EXCEEDED",
           "PROXY_GEO_CONFLICT",
           "PROXY_NETWORK_UNAVAILABLE",
+          "PROXY_PAUSED",
           "PROVISIONING_FAILED",
           "PROVIDER_TIMEOUT",
           "PRICE_MISMATCH",
@@ -9532,6 +9851,48 @@
                   "charged_price_cents": {
                     "type": "integer",
                     "description": "Present on `proxy_pool.extended` - the wallet charge for this extension."
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ProxyPoolLapseEvent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EventBase"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": [
+                  "pool_id",
+                  "valid_until"
+                ],
+                "properties": {
+                  "pool_id": {
+                    "$ref": "#/components/schemas/ProxyPoolId"
+                  },
+                  "valid_until": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "The pool's end at the moment this event fired."
+                  },
+                  "proxies_pause_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Present on `proxy_pool.expired` - when the pool's sub-orders pause unless it is extended."
+                  },
+                  "paused_proxies": {
+                    "type": "integer",
+                    "description": "Present on `proxy_pool.paused` - sub-orders paused by the time the event fired."
+                  },
+                  "resumed_proxies": {
+                    "type": "integer",
+                    "description": "Present on `proxy_pool.resumed` - sub-orders resumed by this run. Add them up across events."
                   }
                 }
               }
@@ -10752,6 +11113,36 @@
                 "code": "PROXY_NETWORK_UNAVAILABLE",
                 "message": "One or more of these IPs is not available for whitelisting.",
                 "docs_url": "https://dashboard.voidmob.com/developers/docs?doc=errors#proxy_network_unavailable",
+                "request_id": "req_01HXYZ123456789ABCDEFG"
+              }
+            }
+          }
+        }
+      },
+      "PROXY_PAUSED": {
+        "description": "409 - This proxy is paused until its pool is extended.",
+        "headers": {
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/X-RateLimit-Limit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/X-RateLimit-Remaining"
+          },
+          "X-RateLimit-Reset": {
+            "$ref": "#/components/headers/X-RateLimit-Reset"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "success": false,
+              "error": {
+                "code": "PROXY_PAUSED",
+                "message": "This proxy is paused until its pool is extended.",
+                "docs_url": "https://dashboard.voidmob.com/developers/docs?doc=errors#proxy_paused",
                 "request_id": "req_01HXYZ123456789ABCDEFG"
               }
             }

@@ -66,6 +66,7 @@ curl -sS -m 30 -X POST "$API/proxies/prx_8f6a1b2c/flex_credentials" -H "$H" \
 |---|---|
 | (none) | New IP per request, any country |
 | `_c_US` | Country, uppercase ISO code |
+| `_sd_850` | Whole region or state: its `sd_id` from `GET /geo?country=gb` (use with `_c_`) |
 | `_city_New-York` | City, spaces as hyphens (use with `_c_`) |
 | `_zip_10001` | Postal code (needs `_c_`) |
 | `_asn_12271` | ASN |
@@ -85,7 +86,7 @@ curl -sS -m 30 -X POST "$API/proxies/prx_8f6a1b2c/lists" -H "$H" -H "Content-Typ
   -d '{"name":"us-ny","country":"US","region":"New York","rotation_period_seconds":0}'
 ```
 
-- Geo: `country` (with optional `region`, `city`, `isp`, `zip`) or `countries` (2-30 codes, no subfilters). Discover names with `GET /geo`, `GET /geo?country=us`, `GET /geo?country=us&region=New+York`.
+- Geo: `country` (with optional `region`, `city`, `isp`, `zip`; `isp` needs `region` and `city`) or `countries` (2-30 codes, no subfilters). Discover names with `GET /geo`, `GET /geo?country=us`, `GET /geo?country=us&region=New+York`.
 - `rotation_period_seconds`: `0` new IP per request, `-1` sticky, `1`-`86400` keep the IP that many seconds.
 - `201` returns `data.list`: `id` (`list_...`), `credentials` (`host`, `port`, `username`, `password`) and `entries` (`login:pass@host:port`). Usable within a few minutes of creation.
 - The same host, port and login work with `http://` and `socks5://`.

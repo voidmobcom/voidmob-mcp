@@ -47,7 +47,9 @@ describe("sandbox e2e (every tool resolves against the mock)", () => {
     okResult(await searchEsimPlansHandler(ctx)({ country: "US" }));
     okResult(await searchProxiesHandler(ctx)({ country: "US" }));
     okResult(await getGeoHandler(ctx)({}));
-    okResult(await getGeoHandler(ctx)({ country: "US" }));
+    const regions = okResult(await getGeoHandler(ctx)({ country: "US" }));
+    expect((regions.content[0] as { text: string }).text).toContain("California (920 nodes, sd_id 1205)");
+    expect(sc(regions).regions[0]).toMatchObject({ name: "California", sd_id: 1205 });
     okResult(await getGeoHandler(ctx)({ country: "US", region: "California" }));
     okResult(await getGeoHandler(ctx)({ country: "US", region: "California", city: "Los Angeles" }));
   });
@@ -109,6 +111,25 @@ describe("sandbox e2e (every tool resolves against the mock)", () => {
     expect(text).toContain("Total:");
   });
 
+  it("eSIM plans are named from their coverage, and the search matches the name in any case", async () => {
+    const titles = async (query: string) =>
+      (sc(okResult(await searchEsimPlansHandler(ctx)({ query }))).esim_plans as Array<{ title: string }>).map((p) => p.title);
+    expect(await titles("japan")).toEqual(["Japan"]);
+    expect(await titles("EUROPE")).toEqual(["Europe · 10 countries"]);
+    expect(await titles("Special")).toEqual([]);
+    const all = sc(okResult(await searchEsimPlansHandler(ctx)({}))).esim_plans as Array<Record<string, unknown>>;
+    expect(all.find((p) => p.id === "prod_jp_3gb_15d")).toMatchObject({ title: "Japan", full_title: "Japan · 3 GB · 15 days" });
+    expect(all.find((p) => p.id === "prod_global_unl_7d")).toMatchObject({ full_title: "Global · 8 countries · Unlimited · 7 days" });
+
+    // A top-up is named from the eSIM's coverage; usage packages read like full_title.
+    const id = sc(okResult(await purchaseEsimHandler(ctx)({ plan_id: "prod_jp_3gb_15d", max_price_cents: 1100 }))).esim.id as string;
+    const topups = sc(okResult(await topupEsimHandler(ctx)({ esim_id: id }))).topups as Array<Record<string, unknown>>;
+    expect(topups[0]).toMatchObject({ title: "Japan", full_title: "Japan · 5 GB · 30 days", countries: ["JP"] });
+    okResult(await topupEsimHandler(ctx)({ esim_id: id, topup_product_id: "prod_topup_5gb", max_price_cents: 1400 }));
+    const usage = sc(okResult(await getEsimStatusHandler(ctx)({ esim_id: id }))).usage as { packages: Array<{ name: string }> };
+    expect(usage.packages.map((p) => p.name)).toEqual(["Japan · 3 GB · 15 days", "Japan · 5 GB · 30 days"]);
+  });
+
   it("proxy lifecycle + lists", async () => {
     const prx = okResult(await purchaseProxyHandler(ctx)({ plan_id: "plan_US5GB30D", max_price_cents: 1800 }));
     const id = sc(prx).proxy.id as string;
@@ -125,6 +146,11 @@ describe("sandbox e2e (every tool resolves against the mock)", () => {
     expect(sc(list).list.entries[0]).toMatch(/^vm_\w+:\w+@proxy\.voidmob\.com:10000$/);
     const moved = okResult(await updateProxyListHandler(ctx)({ proxy_id: id, list_id: listId, country: "DE", city: "Berlin", rotation_period_seconds: 300 }));
     expect(sc(moved).list).toMatchObject({ country: "DE", city: "Berlin", rotation_period_seconds: 300 });
+    // A carrier needs a region and a city, the list's own included: this list has a city but no region.
+    const noRegion = await updateProxyListHandler(ctx)({ proxy_id: id, list_id: listId, isp: "Carrier A" });
+    expect(noRegion.isError).toBe(true);
+    expect((noRegion.content[0] as { text: string }).text).toContain("A carrier (isp) needs a region and a city");
+    okResult(await updateProxyListHandler(ctx)({ proxy_id: id, list_id: listId, region: "Berlin", isp: "Carrier A" }));
     const rotated = okResult(await regenerateProxyPasswordHandler(ctx)({ proxy_id: id, list_id: listId }));
     expect(sc(rotated).list.credentials.password).not.toBe(sc(list).list.credentials.password);
     const ipList = okResult(await createProxyListHandler(ctx)({ proxy_id: id, name: "vm", country: "US", network: "203.0.113.7" }));

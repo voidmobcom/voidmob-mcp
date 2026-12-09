@@ -217,6 +217,22 @@ export function mapApiError(err: unknown, links: ErrorLinks = DEFAULT_LINKS): st
     }
     case "PRICE_MISMATCH":
       return `The current price is above your max_price_cents, so nothing was charged. Re-check the price (search_proxies for a new proxy, get_proxy_status for a renewal or top-up), show it to the user, and only if they approve call this tool again with that price as max_price_cents${reqLine}`;
+    case "PROXY_EXPIRED":
+      return (
+        `This proxy has expired or can no longer be renewed, so nothing was charged or changed, and retrying will not help. ` +
+        `If the user still needs one, find a plan with search_proxies and, once they approve its price, buy a new proxy with purchase_proxy${reqLine}`
+      );
+    case "PROXY_PAUSED":
+      return (
+        `This proxy is paused until its pool is extended, so nothing was charged or changed; get_proxy_status still reads it. ` +
+        `Tell the user: once they extend the pool (in the VoidMob dashboard or with the API), the proxy resumes with the same lists and logins, and this request can be sent again${reqLine}`
+      );
+    case "PROXY_GEO_CONFLICT":
+      return (
+        `These location filters can't be combined, so nothing was created or changed. A carrier (isp) needs a region and a city with it ` +
+        `(get_geo with country, region and city lists that city's carriers), and region, city, isp and zip need a single country, not countries. ` +
+        `Fix the filters and call again${reqLine}`
+      );
     case "SERVICE_OUT_OF_STOCK":
     case "OUT_OF_STOCK_AT_PRICE":
       if (err.details?.reason === "throttled") {

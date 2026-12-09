@@ -41,7 +41,8 @@ Every error is `{"success": false, "error": {"code", "message", "request_id", "d
 | `RE_RENT_NOT_AVAILABLE` | 410 | Number released | Start a new rental. |
 | `PROXY_NOT_READY` | 409 | Proxy still provisioning (or a shared-only endpoint on a dedicated proxy) | Poll `GET /proxies/{id}` until `active`. |
 | `PROXY_EXPIRED`, `PROXY_EXHAUSTED` | 409 | Expired, or no GB left | With approval: shared can top up or renew (up to 7 days after expiry); otherwise buy new. |
-| `PROXY_GEO_CONFLICT` | 400 | `countries` combined with region/city/isp/zip | Use one `country` with subfilters, or `countries` alone. |
+| `PROXY_PAUSED` | 409 | A pool proxy paused until its pool is extended | Nothing changed; reads still work. Once the pool is extended it resumes: send the request again then. |
+| `PROXY_GEO_CONFLICT` | 400 | `countries` combined with region/city/isp/zip, or `isp` without a `region` and a `city` | Use one `country` with subfilters (`isp` with its `region` and `city`), or `countries` alone. |
 | `PROXY_LIST_LIMIT_EXCEEDED` | 409 | 100 lists on this package | Delete unused lists. |
 | `PROVISIONING_FAILED` | 502 | Proxy could not be set up | Refunded automatically. Ask before trying again with a new key. |
 | `PARENT_ORDER_NOT_ACTIVE`, `TOPUP_INCOMPATIBLE` | 409 | eSIM cannot take this top-up | Re-list `GET /esims/{id}/topups`, or buy a new eSIM. |

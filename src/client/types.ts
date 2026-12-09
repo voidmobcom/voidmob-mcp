@@ -192,7 +192,10 @@ export const EsimProductFeatures = z.object({
 
 export const EsimProduct = z.object({
   id: z.string(),
+  // The plan's name, from the countries it covers: "Japan", "Australia, New
+  // Zealand", "Europe · 36 countries". full_title adds the size: "Japan · 15 GB · 30 days".
   title: z.string(),
+  full_title: z.string().optional(),
   countries: z.array(z.string()),
   region: z.string().nullable(),
   country_count: z.number().int(),
@@ -229,15 +232,16 @@ export const Esim = z.object({
 });
 export type Esim = z.infer<typeof Esim>;
 
+// On an unlimited plan the size fields are null; used_mb still counts.
 export const EsimUsagePackage = z.object({
   name: z.string(),
-  total_mb: z.number(),
-  total_gb: z.number(),
+  total_mb: z.number().nullable(),
+  total_gb: z.number().nullable(),
   used_mb: z.number(),
   used_gb: z.number(),
-  remaining_mb: z.number(),
-  remaining_gb: z.number(),
-  percent_used: z.number(),
+  remaining_mb: z.number().nullable(),
+  remaining_gb: z.number().nullable(),
+  percent_used: z.number().nullable(),
   activation_date: z.string().nullable(),
   expiration_date: z.string().nullable(),
 });
@@ -349,11 +353,15 @@ export const GeoCountry = z.object({
   available_nodes: z.number().int(),
 });
 
-// Regions, cities, and ISPs are all GeoNode shape: { name, available_nodes }.
-// No `code` field (countries are the only geo level that carry a code).
-export const GeoRegion = z.object({ name: z.string(), available_nodes: z.number().int() });
-export const GeoCity = GeoRegion;
-export const GeoIsp = GeoRegion;
+// Cities and ISPs are GeoNode shape: { name, available_nodes }. No `code`
+// field (countries are the only geo level that carry a code).
+const GeoNode = z.object({ name: z.string(), available_nodes: z.number().int() });
+// Regions also carry sd_id: the number a shared proxy's gateway username
+// targets the whole region by (_c_<country>_sd_<sd_id>). Null when none is
+// known; absent from dashboards older than 2026-12.
+export const GeoRegion = GeoNode.extend({ sd_id: z.number().int().nullable().optional() });
+export const GeoCity = GeoNode;
+export const GeoIsp = GeoNode;
 
 // ── Deposits (/v1/deposits, /v1/deposit_coins) ──────────────────────────────
 
