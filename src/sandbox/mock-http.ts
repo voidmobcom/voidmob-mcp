@@ -157,16 +157,16 @@ const DEPOSIT_COINS: Array<DepositCoin & { usd: number; decimals: number; confir
 const DEPOSIT_WINDOW_MS = 60 * MINUTE;
 const MAX_OPEN_DEPOSITS = 8;
 
-const GEO: Record<string, { name: string; available_nodes: number; code?: string }[]> = {
+const GEO: Record<string, { name: string; available_nodes: number; code?: string; sd_id?: number | null }[]> = {
   countries: [
     { code: "US", name: "United States", available_nodes: 4200 },
     { code: "GB", name: "United Kingdom", available_nodes: 1800 },
     { code: "DE", name: "Germany", available_nodes: 1500 },
   ],
   regions: [
-    { name: "California", available_nodes: 920 },
-    { name: "New York", available_nodes: 740 },
-    { name: "Texas", available_nodes: 610 },
+    { name: "California", sd_id: 1205, available_nodes: 920 },
+    { name: "New York", sd_id: 2391, available_nodes: 740 },
+    { name: "Texas", sd_id: 2943, available_nodes: 610 },
   ],
   cities: [
     { name: "Los Angeles", available_nodes: 410 },
@@ -924,6 +924,10 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
         if (method === "PATCH" && !seg[5]) {
           // The IP whitelist is create-time only; everything else can change.
           if ("network" in body) return fail(400, "VALIDATION_ERROR", "network cannot be changed on an existing list.");
+          // A carrier needs a region and a city, from this request or the list as it is now.
+          if (body.isp && !((body.region ?? list.region) && (body.city ?? list.city))) {
+            return fail(400, "PROXY_GEO_CONFLICT", "isp needs a region and a city.");
+          }
           if (typeof body.country === "string") {
             list.country = body.country.toUpperCase();
             list.countries = null;

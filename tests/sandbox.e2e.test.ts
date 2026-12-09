@@ -47,7 +47,9 @@ describe("sandbox e2e (every tool resolves against the mock)", () => {
     okResult(await searchEsimPlansHandler(ctx)({ country: "US" }));
     okResult(await searchProxiesHandler(ctx)({ country: "US" }));
     okResult(await getGeoHandler(ctx)({}));
-    okResult(await getGeoHandler(ctx)({ country: "US" }));
+    const regions = okResult(await getGeoHandler(ctx)({ country: "US" }));
+    expect((regions.content[0] as { text: string }).text).toContain("California (920 nodes, sd_id 1205)");
+    expect(sc(regions).regions[0]).toMatchObject({ name: "California", sd_id: 1205 });
     okResult(await getGeoHandler(ctx)({ country: "US", region: "California" }));
     okResult(await getGeoHandler(ctx)({ country: "US", region: "California", city: "Los Angeles" }));
   });
@@ -144,6 +146,11 @@ describe("sandbox e2e (every tool resolves against the mock)", () => {
     expect(sc(list).list.entries[0]).toMatch(/^vm_\w+:\w+@proxy\.voidmob\.com:10000$/);
     const moved = okResult(await updateProxyListHandler(ctx)({ proxy_id: id, list_id: listId, country: "DE", city: "Berlin", rotation_period_seconds: 300 }));
     expect(sc(moved).list).toMatchObject({ country: "DE", city: "Berlin", rotation_period_seconds: 300 });
+    // A carrier needs a region and a city, the list's own included: this list has a city but no region.
+    const noRegion = await updateProxyListHandler(ctx)({ proxy_id: id, list_id: listId, isp: "Carrier A" });
+    expect(noRegion.isError).toBe(true);
+    expect((noRegion.content[0] as { text: string }).text).toContain("A carrier (isp) needs a region and a city");
+    okResult(await updateProxyListHandler(ctx)({ proxy_id: id, list_id: listId, region: "Berlin", isp: "Carrier A" }));
     const rotated = okResult(await regenerateProxyPasswordHandler(ctx)({ proxy_id: id, list_id: listId }));
     expect(sc(rotated).list.credentials.password).not.toBe(sc(list).list.credentials.password);
     const ipList = okResult(await createProxyListHandler(ctx)({ proxy_id: id, name: "vm", country: "US", network: "203.0.113.7" }));

@@ -536,6 +536,11 @@ export const createProxyListHandler = (ctx: ToolContext) =>
     }
     const conflict = geoConflict(args);
     if (conflict) return toolError(conflict);
+    // A carrier needs its region and city. Checked here on create only: an
+    // update can use the list's own, which only the API knows.
+    if (args.isp && !(args.region && args.city)) {
+      return toolError("isp needs a region and a city with it (get_geo with country, region and city lists that city's carriers).");
+    }
     const body: Record<string, unknown> = {
       name: args.name,
       rotation_period_seconds: args.rotation_period_seconds ?? 0,
@@ -611,7 +616,9 @@ const listGeoInputs = {
   countries: z.array(CountryCode).min(2).max(30).optional().describe("2-30 ISO-3166-1 alpha-2 codes. Mutually exclusive with country/subfilters."),
   region: z.string().max(80).optional().describe("Only valid with a single country (names from get_geo)."),
   city: z.string().max(80).optional().describe("Only valid with a single country (names from get_geo)."),
-  isp: z.string().max(80).optional().describe("Only valid with a single country (names from get_geo)."),
+  isp: z.string().max(80).optional().describe(
+    "Carrier name from get_geo for that city. Needs a single country, a region and a city (on update_proxy_list, the list's own count).",
+  ),
   zip: z.string().max(20).optional().describe("Only valid with a single country."),
 };
 

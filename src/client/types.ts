@@ -353,11 +353,15 @@ export const GeoCountry = z.object({
   available_nodes: z.number().int(),
 });
 
-// Regions, cities, and ISPs are all GeoNode shape: { name, available_nodes }.
-// No `code` field (countries are the only geo level that carry a code).
-export const GeoRegion = z.object({ name: z.string(), available_nodes: z.number().int() });
-export const GeoCity = GeoRegion;
-export const GeoIsp = GeoRegion;
+// Cities and ISPs are GeoNode shape: { name, available_nodes }. No `code`
+// field (countries are the only geo level that carry a code).
+const GeoNode = z.object({ name: z.string(), available_nodes: z.number().int() });
+// Regions also carry sd_id: the number a shared proxy's gateway username
+// targets the whole region by (_c_<country>_sd_<sd_id>). Null when none is
+// known; absent from dashboards older than 2026-12.
+export const GeoRegion = GeoNode.extend({ sd_id: z.number().int().nullable().optional() });
+export const GeoCity = GeoNode;
+export const GeoIsp = GeoNode;
 
 // ── Deposits (/v1/deposits, /v1/deposit_coins) ──────────────────────────────
 

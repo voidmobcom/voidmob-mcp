@@ -507,7 +507,7 @@ describe("renew_proxy", () => {
     expect(ctx.guard.countedCents).toBe(0);
   });
 
-  it("an expired dedicated proxy is the API's PROXY_EXPIRED, passed through", async () => {
+  it("an expired dedicated proxy (PROXY_EXPIRED) is final: no retry, buy a new one", async () => {
     const http = createMockHttpClient();
     http.expect("POST", "/v1/proxies/prx_ded/renew", {
       status: 409,
@@ -516,7 +516,23 @@ describe("renew_proxy", () => {
     });
     const res = await renewProxyHandler(toolContext(http))({ proxy_id: "prx_ded", max_price_cents: 6900 });
     expect(res.isError).toBe(true);
-    expect(textOf(res)).toContain("Proxy has expired.");
+    expect(textOf(res)).toContain("This proxy has expired or can no longer be renewed");
+    expect(textOf(res)).toContain("retrying will not help");
+  });
+
+  it("a paused pool proxy (PROXY_PAUSED) says the pool must be extended first", async () => {
+    const http = createMockHttpClient();
+    http.expect("POST", "/v1/proxies/prx_pool/renew", {
+      status: 409,
+      headers: new Headers(),
+      body: { success: false, error: { code: "PROXY_PAUSED", message: "This proxy is paused until its pool is extended.", request_id: "r" } },
+    });
+    const ctx = toolContext(http, { budgetCents: 10000 });
+    const res = await renewProxyHandler(ctx)({ proxy_id: "prx_pool", max_price_cents: 100 });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain("paused until its pool is extended");
+    expect(textOf(res)).toContain("this request can be sent again");
+    expect(ctx.guard.countedCents).toBe(0);
   });
 });
 
@@ -736,6 +752,30 @@ describe("create_proxy_list", () => {
     });
     expect(res.isError).toBe(true);
     expect(http.history).toHaveLength(0);
+  });
+
+  it("a carrier without both a region and a city → toolError (no HTTP call)", async () => {
+    const http = createMockHttpClient();
+    const ctx = toolContext(http);
+    for (const geo of [{ isp: "Carrier A" }, { isp: "Carrier A", region: "California" }, { isp: "Carrier A", city: "Los Angeles" }]) {
+      const res = await createProxyListHandler(ctx)({ proxy_id: "prx_abc", name: "Test", country: "us", ...geo });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toContain("isp needs a region and a city");
+    }
+    expect(http.history).toHaveLength(0);
+  });
+
+  it("a carrier with its region and city → POST with all three", async () => {
+    const http = createMockHttpClient();
+    http.expect("POST", "/v1/proxies/prx_abc/lists", {
+      status: 201, headers: new Headers(),
+      body: { success: true, data: { list: listFixture("lst_new", { country: "us", region: "California", city: "Los Angeles", isp: "Carrier A" }) } },
+    });
+    const res = await createProxyListHandler(toolContext(http))({
+      proxy_id: "prx_abc", name: "Test", country: "us", region: "California", city: "Los Angeles", isp: "Carrier A",
+    });
+    expect(res.isError).toBeFalsy();
+    expect(http.history[0].body).toMatchObject({ country: "us", region: "California", city: "Los Angeles", isp: "Carrier A" });
   });
 
   it("countries (multi) → POST with countries array, no subfilters", async () => {
@@ -1061,6 +1101,20 @@ describe("update_proxy_list", () => {
     expect((await updateProxyListHandler(ctx)({ proxy_id: "prx_abc", list_id: "list_1", country: "US", countries: ["US", "CA"] })).isError).toBe(true);
     expect((await updateProxyListHandler(ctx)({ proxy_id: "prx_abc", list_id: "list_1", countries: ["US", "CA"], city: "Austin" })).isError).toBe(true);
     expect(http.history).toHaveLength(0);
+  });
+
+  it("a carrier the list has no region and city for is the API's PROXY_GEO_CONFLICT, with the fix", async () => {
+    const http = createMockHttpClient();
+    http.expect("PATCH", "/v1/proxies/prx_abc/lists/list_1", {
+      status: 400,
+      headers: new Headers(),
+      body: { success: false, error: { code: "PROXY_GEO_CONFLICT", message: "isp needs a region and a city.", request_id: "req_geo" } },
+    });
+    const res = await updateProxyListHandler(toolContext(http))({ proxy_id: "prx_abc", list_id: "list_1", isp: "Carrier A" });
+    expect(res.isError).toBe(true);
+    expect(http.history[0].body).toEqual({ isp: "Carrier A" });
+    expect(textOf(res)).toContain("A carrier (isp) needs a region and a city");
+    expect(textOf(res)).toContain("req_geo");
   });
 
   it("encodes both ids as single path segments", async () => {

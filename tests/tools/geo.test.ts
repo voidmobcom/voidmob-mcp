@@ -66,6 +66,37 @@ describe("get_geo", () => {
     const regions = res.structuredContent?.regions as Array<Record<string, unknown>>;
     expect(regions).toHaveLength(1);
     expect(regions[0]).toMatchObject({ name: "California", available_nodes: 250 });
+    // A dashboard without region ids: no id and no targeting hint.
+    expect(regions[0]).not.toHaveProperty("sd_id");
+    expect(t.text).not.toContain("_sd_");
+  });
+
+  it("regions show their sd_id and how a gateway username targets one; a null id is left out", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/geo?country=gb", {
+      status: 200,
+      headers: new Headers(),
+      body: {
+        success: true,
+        data: {
+          regions: [
+            regionFixture({ name: "England", sd_id: 850, available_nodes: 660 }),
+            regionFixture({ name: "Somewhere", sd_id: null, available_nodes: 3 }),
+          ],
+        },
+      },
+    });
+    const res = await getGeoHandler(toolContext(http))({ country: "gb" });
+    expect(res.isError).toBeFalsy();
+    const t = res.content[0];
+    if (t.type !== "text") throw new Error("text");
+    expect(t.text).toContain("  England (660 nodes, sd_id 850)");
+    expect(t.text).toContain("  Somewhere (3 nodes)\n");
+    expect(t.text).toContain("_c_GB_sd_<sd_id>");
+    expect(res.structuredContent?.regions).toEqual([
+      { name: "England", sd_id: 850, available_nodes: 660 },
+      { name: "Somewhere", sd_id: null, available_nodes: 3 },
+    ]);
   });
 
   it("with country + region hits cascading geo and renders cities", async () => {

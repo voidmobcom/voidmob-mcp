@@ -84,6 +84,24 @@ describe("mapApiError", () => {
     expect(inFlight).toContain("before buying again");
   });
 
+  it("PROXY_EXPIRED, PROXY_PAUSED and PROXY_GEO_CONFLICT say nothing changed and give the next step", () => {
+    const expired = mapApiError(new HttpError(409, "PROXY_EXPIRED", "r", undefined, "This action isn't available for this proxy"));
+    expect(expired).toContain("nothing was charged or changed");
+    expect(expired).toContain("retrying will not help");
+    expect(expired).toContain("search_proxies");
+    expect(expired).toContain("purchase_proxy");
+    expect(expired).toContain("(request_id: r)");
+    const paused = mapApiError(new HttpError(409, "PROXY_PAUSED", "r", undefined, "This proxy is paused until its pool is extended."));
+    expect(paused).toContain("paused until its pool is extended");
+    expect(paused).toContain("nothing was charged or changed");
+    expect(paused).toContain("this request can be sent again");
+    const geo = mapApiError(new HttpError(400, "PROXY_GEO_CONFLICT", "r", undefined, "isp needs a region and a city."));
+    expect(geo).toContain("nothing was created or changed");
+    expect(geo).toContain("A carrier (isp) needs a region and a city");
+    expect(geo).toContain("get_geo");
+    expect(geo).not.toMatch(/flex|carriers\?/i);
+  });
+
   it("CANCEL_NOT_ALLOWED explains the SMS cancel rules and the automatic refund", () => {
     const text = mapApiError(new HttpError(409, "CANCEL_NOT_ALLOWED", "r"));
     expect(text).toContain("60 minutes");
@@ -193,6 +211,7 @@ describe("mapApiError", () => {
       "SERVICE_OUT_OF_STOCK", "OUT_OF_STOCK_AT_PRICE", "CANCEL_WINDOW_NOT_OPEN", "CANCEL_NOT_ALLOWED",
       "IDEMPOTENCY_REPLAY_IN_FLIGHT", "PROVIDER_TIMEOUT", "PROVISIONING_FAILED", "PROVIDER_ERROR", "INTERNAL_ERROR",
       "PERMISSION_DENIED", "ORDER_LIMIT_EXCEEDED", "DAILY_SPEND_CAP_EXCEEDED", "DEPOSIT_LIMIT_REACHED", "VALIDATION_ERROR",
+      "PROXY_EXPIRED", "PROXY_PAUSED", "PROXY_GEO_CONFLICT",
     ];
     for (const code of codes) {
       for (const method of ["GET", "POST"]) {
