@@ -32,7 +32,7 @@ export const GUIDES: readonly Guide[] = [
     name: "sms-lifecycle",
     uri: "voidmob://guides/sms",
     title: "SMS verifications and rentals",
-    description: "The 15-minute verification window, several codes per number, the automatic refund when no SMS arrives, cancel rules, reuse and long-term rentals.",
+    description: "US and UK numbers, the 15-minute verification window, several codes per number, the automatic refund when no SMS arrives, cancel rules, reuse, keeping a number for 30 days and long-term rentals.",
     file: "references/sms.md",
   },
   {

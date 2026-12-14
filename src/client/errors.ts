@@ -239,6 +239,18 @@ export function mapApiError(err: unknown, links: ErrorLinks = DEFAULT_LINKS): st
         return `Numbers for this service are in stock but purchases are arriving faster than they can be placed. Nothing was charged. Wait ${wait ?? 5}s before retrying - retrying sooner only extends the wait${reqLine}`;
       }
       return `No stock available right now. Nothing was charged. Try again in a minute or two, or pick a different service or plan${reqLine}`;
+    case "KEEP_NOT_AVAILABLE":
+      // The API's message says whether nothing was charged or the charge was refunded.
+      return (
+        `${apiMessage(err) ?? "This number cannot be kept for 30 days. Nothing was charged."} ` +
+        `Calling again will not change that. If the user still wants a number for longer, offer a long-term rental ` +
+        `(search_sms_services, then rent_number kind='rental') at its own price${reqLine}`
+      );
+    case "KEEP_IN_PROGRESS":
+      return (
+        `This number is already kept, or its keep is being set up, so nothing new was charged. Do not call keep_number again: ` +
+        `read the verification with get_rental, whose kept_rental_id is the 30-day rental once it exists, or find it with list_orders kind='rental'${reqLine}`
+      );
     case "CANCEL_WINDOW_NOT_OPEN":
       return `Cancellation is not available yet. ${wait ? `Try again in ${wait}s` : "Try again shortly"}${reqLine}`;
     case "CANCEL_NOT_ALLOWED":

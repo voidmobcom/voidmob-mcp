@@ -131,6 +131,8 @@ describe("contract: every request the tools make", () => {
     await call("get_account");
     await call("search_sms_services");
     await call("search_sms_services", { query: "tele" });
+    await call("search_sms_services", { query: "tele", country: "uk" });
+    const toKeep = (await call("rent_number", { service_id: "svc_telegram_uk", max_price_cents: 200 })).verification.id;
     const ver = (await call("rent_number", { service_id: "svc_telegram", max_price_cents: 150 })).verification.id;
     await call("get_rental", { rental_id: ver });
     await call("reuse_number", { rental_id: ver });
@@ -139,6 +141,9 @@ describe("contract: every request the tools make", () => {
     const ren = (await call("rent_number", { service_id: "svc_telegram", kind: "rental", duration: "7d", max_price_cents: 600 })).rental.id;
     await call("get_rental", { rental_id: ren });
     await call("toggle_auto_renew", { rental_id: ren, auto_renew: true });
+    // A UK 3-day rental charges its next term when auto-renew turns on, under max_price_cents.
+    const ukRen = (await call("rent_number", { service_id: "svc_telegram_uk", kind: "rental", duration: "3d", max_price_cents: 450 })).rental.id;
+    await call("toggle_auto_renew", { rental_id: ukRen, auto_renew: true, max_price_cents: 450 });
     await call("cancel_rental", { rental_id: ren });
     await call("re_rent_rental", { rental_id: "ren_sandboxexpired1", max_price_cents: 600 });
     await call("search_dedicated_countries");
@@ -155,6 +160,7 @@ describe("contract: every request the tools make", () => {
     await call("purchase_proxy", { plan_id: "plan_US5GB30D", max_price_cents: 100 }); // PRICE_MISMATCH -> plan lookup
     const prx = (await call("purchase_proxy", { plan_id: "plan_US5GB30D", max_price_cents: 1800 })).proxy.id;
     await new Promise((r) => setTimeout(r, READY_AFTER_MS + 100));
+    await call("keep_number", { rental_id: toKeep, max_price_cents: 1000 });
     await call("get_proxy_status", { proxy_id: prx });
     await call("topup_proxy", { proxy_id: prx, additional_gb: 1, max_price_cents: 1 }); // PRICE_MISMATCH -> proxy lookup
     await call("topup_proxy", { proxy_id: prx, additional_gb: 1, max_price_cents: 400 });
@@ -212,8 +218,8 @@ describe("contract: every request the tools make", () => {
     // The drive reached every endpoint the tools use (a guard against a
     // silently shrinking drive).
     const endpoints = new Set(seen.map((r) => `${r.method} ${findOperation(r.method, r.path.split("?")[0])?.template}`));
-    expect(endpoints.size).toBeGreaterThanOrEqual(42);
-    for (const re of [/^POST \/deposits$/, /^GET \/deposits$/, /^GET \/deposits\/\{[^}]+\}$/, /^GET \/deposit_coins$/]) {
+    expect(endpoints.size).toBeGreaterThanOrEqual(43);
+    for (const re of [/^POST \/verifications\/\{[^}]+\}\/keep$/, /^POST \/deposits$/, /^GET \/deposits$/, /^GET \/deposits\/\{[^}]+\}$/, /^GET \/deposit_coins$/]) {
       expect([...endpoints].some((e) => re.test(e)), String(re)).toBe(true);
     }
   }, 15_000);

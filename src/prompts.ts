@@ -21,14 +21,14 @@ export function registerPrompts(server: McpServer, ctx: ToolContext): void {
       "get_verification_code",
       {
         title: "Get an SMS verification code",
-        description: "Rent a US non-VoIP number for one service and wait for the SMS code.",
+        description: "Rent a US or UK non-VoIP number for one service and wait for the SMS code.",
         argsSchema: z.object({ service: z.string().describe("The app or site that sends the code, e.g. Telegram") }),
       },
       ({ service }) =>
         user(
           [
-            `Get an SMS verification code for ${service} on a real US mobile number.`,
-            `1. Call search_sms_services with query='${service}' and pick the matching service (check it is in stock).`,
+            `Get an SMS verification code for ${service} on a real US mobile number (a UK one only if I ask for UK).`,
+            `1. Call search_sms_services with query='${service}' (and country='uk' for a UK number) and pick the matching service (check it is in stock).`,
             `2. ${CONFIRM}`,
             `3. Call rent_number with the svc_ id and max_price_cents. Give me the phone number to enter on ${service}.`,
             `4. Call get_rental with the ver_ id and wait_seconds=60. Repeat while the status is waiting_for_code and time is left.`,

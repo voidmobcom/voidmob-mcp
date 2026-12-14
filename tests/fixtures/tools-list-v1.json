@@ -10,6 +10,7 @@
     "get_geo",
     "get_proxy_status",
     "get_rental",
+    "keep_number",
     "list_orders",
     "purchase_dedicated_number",
     "purchase_esim",

@@ -73,6 +73,8 @@ export const Verification = z.object({
   phone_number: z.string(),
   service_id: z.string().nullable(),
   service_name: z.string(),
+  // The number's country, lowercase ("us" or "uk"). Absent from dashboards older than 2026-12.
+  country: z.string().optional(),
   charged_price_cents: z.number().int(),
   expires_at: z.string(),
   can_cancel: z.boolean(),
@@ -86,8 +88,15 @@ export const Verification = z.object({
   paid_reuse_price_cents: z.number().int(),
   charged_reuse_cents: z.number().int().optional(),
   refunded_cents: z.number().int().optional(),
+  // The ren_ rental this number became through keep_number; null until it
+  // exists (also while a keep is being set up).
+  kept_rental_id: z.string().nullable().optional(),
 });
 export type Verification = z.infer<typeof Verification>;
+
+// POST /v1/verifications/:id/keep answers 202 with this while the charged
+// keep is still being confirmed.
+export const KeepPending = z.object({ status: z.literal("pending") });
 
 // Terminal-action responses (cancel) return a slim verification object, not
 // the full resource: { id, status, refunded_cents }.
@@ -132,7 +141,12 @@ export const Rental = z.object({
   rental_type: z.literal("rental"),
   charged_price_cents: z.number().int(),
   auto_renew: z.boolean(),
+  // True when turning auto-renew on right now charges the next term at once
+  // (a UK rental within 5 days of its end).
+  auto_renew_charges_now: z.boolean().optional(),
   next_renewal_price_cents: z.number().int(),
+  // What the next term was charged ahead of its renewal, while that charge stands.
+  next_term_charged_cents: z.number().int().nullable().optional(),
   payment_due: PaymentDue.nullable().optional(),
   re_rent_available: z.boolean(),
   re_rent_price_cents: z.number().int().nullable(),

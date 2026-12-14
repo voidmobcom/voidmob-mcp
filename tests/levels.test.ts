@@ -35,6 +35,7 @@ const LEVELS: Record<string, PermissionLevel> = {
   reuse_number: "manage",
   create_deposit: "manage",
   rent_number: "buy",
+  keep_number: "buy",
   re_rent_rental: "buy",
   purchase_dedicated_number: "buy",
   purchase_esim: "buy",
@@ -54,9 +55,9 @@ const expected = (level: PermissionLevel) =>
   Object.keys(LEVELS).filter((name) => levelAllows(level, LEVELS[name])).sort();
 
 describe("permission levels", () => {
-  it("the table covers exactly the tools the server registers: 28, 11 view, 9 manage, 8 buy", async () => {
+  it("the table covers exactly the tools the server registers: 29, 11 view, 9 manage, 9 buy", async () => {
     expect(Object.keys(LEVELS).sort()).toEqual(await toolNames(buildSandboxServer()));
-    expect(Object.keys(LEVELS)).toHaveLength(28);
+    expect(Object.keys(LEVELS)).toHaveLength(29);
     expect(expected("view")).toHaveLength(11);
     expect(expected("manage")).toHaveLength(20);
   });
@@ -106,6 +107,25 @@ describe("permission levels", () => {
     expect(text).toContain("has Manage access");
     expect(text).toContain("Nothing was charged");
     expect(await balance()).toBe(before);
+  });
+
+  it("keep_number is a Buy tool: a View or Manage server neither lists nor runs it, and nothing is charged", async () => {
+    const http = createSandboxHttpClient();
+    const buyer = await connect(createVoidmobServer(http, DEFAULT_CONTROLS, key("buy")));
+    const bought = await buyer.callTool({ name: "rent_number", arguments: { service_id: "svc_telegram", max_price_cents: 150 } });
+    const id = (bought.structuredContent as Record<string, any>).verification.id;
+    const balance = async () =>
+      ((await buyer.callTool({ name: "get_account", arguments: {} })).structuredContent as Record<string, any>).account.balance.amount_cents;
+    const before = await balance();
+    for (const level of ["view", "manage"] as const) {
+      const client = await connect(createVoidmobServer(http, DEFAULT_CONTROLS, key(level)));
+      expect((await client.listTools()).tools.map((t) => t.name), level).not.toContain("keep_number");
+      // Not registered, so the call never reaches a handler: the client gets "tool not found".
+      await expect(client.callTool({ name: "keep_number", arguments: { rental_id: id, max_price_cents: 1000 } }), level).rejects.toThrow(/keep_number/);
+    }
+    expect(await balance()).toBe(before);
+    expect(await namesFor("buy")).toContain("keep_number");
+    expect(await namesFor("buy", { readOnly: true })).not.toContain("keep_number");
   });
 
   it("end to end: the sandbox key's level, read through /v1/me, shapes the tool list", async () => {

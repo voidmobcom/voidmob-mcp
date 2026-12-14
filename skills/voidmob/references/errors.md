@@ -36,6 +36,8 @@ Every error is `{"success": false, "error": {"code", "message", "request_id", "d
 | `CANCEL_WINDOW_NOT_OPEN` | 409 | Too early to cancel | Retry after the cooldown, or let the window close (no SMS = automatic refund). |
 | `COMPLETE_NOT_ALLOWED` | 409 | Already completed or cancelled | Nothing to do. |
 | `REUSE_NOT_ALLOWED` | 409 | Reuse not available now | Paid reuse was refunded automatically. Rent a fresh number (with approval). |
+| `KEEP_NOT_AVAILABLE` | 409 | This number cannot be kept for 30 days | Nothing was charged, or the charge was refunded (the message says which). Do not retry; offer a long-term rental instead (with approval). |
+| `KEEP_IN_PROGRESS` | 409 | Already kept, or a keep is being set up | Nothing new was charged. Read `kept_rental_id` on the verification. |
 | `REUSE_RATE_LIMITED` | 429 | 30-second reuse cooldown | Wait `Retry-After`. |
 | `NOT_SUPPORTED` | 422 | Action not available for this item (reuse on some services, top-up on a dedicated proxy, rotate_ip on a shared one) | Use the right action for the item type. |
 | `RE_RENT_NOT_AVAILABLE` | 410 | Number released | Start a new rental. |

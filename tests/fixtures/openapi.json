@@ -253,10 +253,22 @@
           "Services"
         ],
         "summary": "List SMS services for a country",
-        "description": "Returns the SMS service catalog for the requested country with a live\nper-caller quote. Cacheable for 30 seconds via\n`ETag` / `If-None-Match`.\n\nThe `quoted_price_cents` reflects per-caller pricing (account\ndiscounts/overrides). Use it as the safe default for\n`max_price_cents` when creating a verification.\n",
+        "description": "Returns the SMS service catalog for the requested country with a live\nper-caller quote. Cacheable for 30 seconds via\n`ETag` / `If-None-Match`.\n\nThe `quoted_price_cents` reflects per-caller pricing (account\ndiscounts/overrides). Use it as the safe default for\n`max_price_cents` when creating a verification.\n\n## UK services\n\nSMS numbers are sold in the United States (`country=us`, the default)\nand the United Kingdom (`country=uk`; `gb` is read as `uk`). A UK\nservice has its own `svc_` id and its own price, and its `name` reads\nlike the US one. Pass that id as `service_id` to\n`POST /v1/verifications` or `POST /v1/rentals` and the number is a UK\nnumber. UK numbers can be unavailable to an account: then `country=uk`\nlists no services, and a UK service id returns `404 SERVICE_NOT_FOUND`.\n",
         "parameters": [
           {
-            "$ref": "#/components/parameters/CountryQuery"
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "description": "`us` (default) or `uk`, case-insensitive. `gb` is read as `uk`. Only\nthe country passed is listed; any other value lists no services.\n",
+            "schema": {
+              "type": "string",
+              "maxLength": 8,
+              "default": "us",
+              "examples": [
+                "us",
+                "uk"
+              ]
+            }
           },
           {
             "name": "q",
@@ -1123,7 +1135,7 @@
           "Verifications"
         ],
         "summary": "Create a verification",
-        "description": "Rents a phone number for one inbound SMS. Idempotent by\n`Idempotency-Key`.\n\n## Caps\n\nSMS pricing drifts. Set `max_price_cents` to opt into \"always get a\nnumber\" behaviour: any drift up to your cap charges silently and the\nactual amount appears as `charged_price_cents` on the response. Omit\n`max_price_cents` to lock in exactly the price you saw on\n`GET /v1/services`.\n\n## Price over cap\n\nIf the lowest available price is above your `max_price_cents`, the API\nreturns **`409 PRICE_OVER_CAP`** with both values in the error details:\n\n```json\n{\n  \"success\": false,\n  \"error\": {\n    \"code\": \"PRICE_OVER_CAP\",\n    \"details\": {\n      \"max_price_cents\": 35,\n      \"available_price_cents\": 42\n    }\n  }\n}\n```\n\nNo partial state is created and no funds are touched. Decide locally\nwhether to retry with a higher cap or surface the price to the user.\n",
+        "description": "Rents a phone number for one inbound SMS. Idempotent by\n`Idempotency-Key`.\n\n## UK numbers\n\nA UK number is bought from a UK service id (list them with\n`GET /v1/services?country=uk`); the verification's `country` is `uk` and\nits number starts with `+44`. `country` is optional: omitted, the\nnumber comes from the service's own country. It is only checked against\nthe service - `us` is accepted on every service and changes nothing,\nand any other value that does not match the service returns\n`400 VALIDATION_ERROR`. A UK service id that is not available to the\naccount returns `404 SERVICE_NOT_FOUND`.\n\n## Caps\n\nSMS pricing drifts. Set `max_price_cents` to opt into \"always get a\nnumber\" behaviour: any drift up to your cap charges silently and the\nactual amount appears as `charged_price_cents` on the response. Omit\n`max_price_cents` to lock in exactly the price you saw on\n`GET /v1/services`.\n\n## Price over cap\n\nIf the lowest available price is above your `max_price_cents`, the API\nreturns **`409 PRICE_OVER_CAP`** with both values in the error details:\n\n```json\n{\n  \"success\": false,\n  \"error\": {\n    \"code\": \"PRICE_OVER_CAP\",\n    \"details\": {\n      \"max_price_cents\": 35,\n      \"available_price_cents\": 42\n    }\n  }\n}\n```\n\nNo partial state is created and no funds are touched. Decide locally\nwhether to retry with a higher cap or surface the price to the user.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -1577,7 +1589,7 @@
           "Verifications"
         ],
         "summary": "Mark a verification as done",
-        "description": "Marks a verification as complete and moves it out of the active\ndashboard list into history. Local-only status flip - no refund, no\nexternal call, no balance movement. Use this when your integration\nhas consumed the code and you no longer want the verification taking\nup space in the active view.\n\nValid while the verification is in `waiting_for_code` or\n`code_received` state, or when it has expired without a code. Once\nexplicitly completed (or cancelled), the call returns\n`409 COMPLETE_NOT_ALLOWED`.\n\nCompletion is optional - verifications automatically leave the\nactive list when their rental window expires (~15 min). This\nendpoint just lets bulk callers tidy up sooner.\n",
+        "description": "Marks a verification as complete and moves it out of the active\ndashboard list into history. Completing makes no external call and\nmoves no money by itself. Use this when your integration has\nconsumed the code and you no longer want the verification taking\nup space in the active view.\n\nValid while the verification is in `waiting_for_code` or\n`code_received` state, or when it has expired without a code. Once\nexplicitly completed (or cancelled), the call returns\n`409 COMPLETE_NOT_ALLOWED`.\n\nCompleting a verification that has no code yet only closes it in\nyour list. The charge stays open until its `expires_at`: a code that\nstill arrives before then is saved to the verification (and\n`verification.code_received` fires) and the price stands. If no code\narrives by `expires_at`, the price is refunded to your balance\nautomatically and `verification.cancelled` fires with the refunded\namount. To give a number up and be refunded right away, use cancel\ninstead of complete; a completed verification can no longer be\ncancelled.\n\nCompletion is optional - verifications automatically leave the\nactive list when their rental window expires (~15 min). This\nendpoint just lets bulk callers tidy up sooner.\n",
         "parameters": [
           {
             "name": "id",
@@ -1829,6 +1841,125 @@
         }
       }
     },
+    "/verifications/{id}/keep": {
+      "post": {
+        "operationId": "keepVerification",
+        "tags": [
+          "Verifications"
+        ],
+        "summary": "Keep the number for 30 days",
+        "description": "After a verification gets its code, its number can become a 30-day\nrental of the same number and service, for a flat $10.00 (`1000`\ncents): no account discounts, no promo codes. Needs a key with the Buy\nlevel, and charges the wallet when you call.\n\n## When it is offered\n\nA US or UK verification that received its code, within 24 hours of that\nfirst code, and was not refunded or cancelled. Not every number\nqualifies, and there is no flag to read beforehand: the check runs when\nyou ask, before anything is charged. A number that cannot be kept\nanswers `409 KEEP_NOT_AVAILABLE` and nothing is charged.\n\n## What you get\n\nA normal 30-day rental (`duration: 30D`, `charged_price_cents: 1000`)\nthat is also in `GET /v1/rentals`. Auto-renew starts off; once it is\nturned on (`POST /v1/rentals/{id}/auto_renew`) the rental renews at the\nservice's normal 30-day price (`next_renewal_price_cents`), not at\n$10.00. It is not refundable once kept and has no cancel window. The\nverification stays as it was; its `kept_rental_id` holds the rental's\nid, and `allow_reuse` and `allow_paid_reuse` read `false`.\n\n## Request\n\nSend `accept_charge_cents: 1000` (any other value is a\n`400 VALIDATION_ERROR`) and an Idempotency-Key: the same key replays the\nfirst answer and never charges twice. `409` answers are cached under\ntheir key, so use a fresh key to try again.\n\n## Answers\n\n`201` returns the new rental, and a `rental.created` webhook fires. `202`\nmeans you were charged and the conversion is still being confirmed. It is\na normal outcome: read `kept_rental_id` on the verification (or list\n`GET /v1/rentals`, or wait for `rental.created`), and do not retry with a\nnew key. If the number turns out not to be keepable, the charge is\nrefunded and `kept_rental_id` stays null. A retry with the same key\nreplays the `202` even after the rental exists.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VerificationId"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Kept at once. `data` is the new 30-day rental, also in `GET /rentals`; `rental.created` fires.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Rental"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Charged; the conversion is still being confirmed. The rental appears\nshortly (`kept_rental_id` on the verification, `GET /rentals`,\n`rental.created`), or the charge is refunded. Not an error: do not\nretry with a new Idempotency-Key.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "status"
+                          ],
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "pending"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/VALIDATION_ERROR"
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "402": {
+            "$ref": "#/components/responses/INSUFFICIENT_BALANCE",
+            "description": "`INSUFFICIENT_BALANCE`: the wallet is below $10.00, nothing charged. `ORDER_LIMIT_EXCEEDED` / `DAILY_SPEND_CAP_EXCEEDED`: the key's spending limits, nothing charged."
+          },
+          "403": {
+            "$ref": "#/components/responses/PERMISSION_DENIED",
+            "description": "`PERMISSION_DENIED`: the key is below the Buy level."
+          },
+          "404": {
+            "$ref": "#/components/responses/VERIFICATION_NOT_FOUND"
+          },
+          "409": {
+            "$ref": "#/components/responses/KEEP_NOT_AVAILABLE",
+            "description": "`KEEP_NOT_AVAILABLE`: this number cannot be kept (nothing charged), or the conversion was refused and the charge refunded (the message says so). `KEEP_IN_PROGRESS`: the number is already kept, or a keep is being set up - read `kept_rental_id`. `IDEMPOTENCY_CONFLICT` / `IDEMPOTENCY_REPLAY_IN_FLIGHT`: the usual key conflicts."
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED",
+            "description": "`RATE_LIMITED`: one keep attempt per verification every 10 seconds. Nothing was charged: wait `Retry-After`, then send the same request again (the same Idempotency-Key works)."
+          },
+          "503": {
+            "$ref": "#/components/responses/SERVICE_UNAVAILABLE",
+            "description": "`SERVICE_UNAVAILABLE`: keeping a number cannot be answered right now, or SMS purchases are paused on our side (`error.details.reason` `sms_sales_paused`). Nothing was charged; the same Idempotency-Key can be sent again after `Retry-After`."
+          }
+        }
+      }
+    },
     "/rentals": {
       "post": {
         "operationId": "createRental",
@@ -1836,7 +1967,7 @@
           "Rentals"
         ],
         "summary": "Create a long-term rental",
-        "description": "Reserves a dedicated phone number for a fixed duration (3, 7, 14, or 30\ndays). All incoming SMS messages are collected and accessible via\n`GET /v1/rentals/{id}`. Idempotent by `Idempotency-Key`.\n\n## Price over cap\n\nLTR pricing can drift. If the lowest available price exceeds your\n`max_price_cents` ceiling at request time, the API returns\n**`409 PRICE_OVER_CAP`** with both values in the error details:\n\n```json\n{\n  \"success\": false,\n  \"error\": {\n    \"code\": \"PRICE_OVER_CAP\",\n    \"details\": {\n      \"max_price_cents\": 1500,\n      \"available_price_cents\": 1750\n    }\n  }\n}\n```\n\nNo partial state is created and no funds are touched. Decide locally\nwhether to retry with a higher cap or surface the price to the user.\n\n## Duration\n\n`duration` must be one of `3D`, `7D`, `14D`, or `30D`. Only\n`country=\"us\"` is currently supported.\n\n## Auto-renew\n\nSet `auto_renew: true` to automatically charge the same duration\nshortly before `paid_until`. Toggle at any time via\n`POST /v1/rentals/{id}/auto_renew`. If the balance cannot cover the\nrenewal in time, auto-renew is turned off and\n`rental.auto_renew_disabled` fires.\n",
+        "description": "Reserves a dedicated phone number for a fixed duration (3, 7, 14, or 30\ndays). All incoming SMS messages are collected and accessible via\n`GET /v1/rentals/{id}`. Idempotent by `Idempotency-Key`.\n\n## Price over cap\n\nLTR pricing can drift. If the lowest available price exceeds your\n`max_price_cents` ceiling at request time, the API returns\n**`409 PRICE_OVER_CAP`** with both values in the error details:\n\n```json\n{\n  \"success\": false,\n  \"error\": {\n    \"code\": \"PRICE_OVER_CAP\",\n    \"details\": {\n      \"max_price_cents\": 1500,\n      \"available_price_cents\": 1750\n    }\n  }\n}\n```\n\nNo partial state is created and no funds are touched. Decide locally\nwhether to retry with a higher cap or surface the price to the user.\n\nA UK 3-day rental bought with `auto_renew: true` also charges its next\nterm right after the purchase (see UK rentals below), so the cap covers\nboth charges: `available_price_cents` is the total, and\n`rental_price_cents` and `next_term_price_cents` show the two parts.\n\n## Duration\n\n`duration` must be one of `3D`, `7D`, `14D`, or `30D`.\n\n## UK rentals\n\nA UK rental is bought from a UK service id (list them with\n`GET /v1/services?country=uk`); its `country` is `uk` and its number\nstarts with `+44`. `country` is optional: omitted, the number comes\nfrom the service's own country. It is only checked against the service\n- `us` is accepted on every service and changes nothing, and any other\nvalue that does not match the service returns `400 VALIDATION_ERROR`. A\nUK service id that is not available to the account returns\n`404 SERVICE_NOT_FOUND`.\n\nA UK rental renews on its own schedule, because its next term is\ncommitted ahead of the end of the current one:\n\n- The next term is charged 5 days before `paid_until`\n  (`next_term_charged_cents` shows the charge while it stands).\n- If the balance cannot cover it, auto-renew is turned off 4.5 days\n  before the end: `rental.auto_renew_disabled` fires and the account\n  owner is emailed. The number keeps working to the end of its term.\n- Turning auto-renew on within 5 days of the end charges the next term\n  at once (`auto_renew_charges_now` is `true` meanwhile); a balance\n  that cannot cover it returns `402 INSUFFICIENT_BALANCE`.\n- A 3-day rental is always inside that window: bought with\n  `auto_renew: true` it charges two terms at purchase, and\n  `max_price_cents` must cover both. A balance that cannot cover both\n  buys nothing.\n- Once the next term is locked in, auto-renew may not turn off for\n  that term: the call returns `400 VALIDATION_ERROR` and the charge\n  stays.\n\n## Auto-renew\n\nSet `auto_renew: true` to automatically charge the same duration\nshortly before `paid_until` (a UK rental: 5 days before it). Toggle at\nany time via `POST /v1/rentals/{id}/auto_renew`. If the balance cannot\ncover the renewal in time, auto-renew is turned off and\n`rental.auto_renew_disabled` fires.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -1899,7 +2030,7 @@
             "$ref": "#/components/responses/FORBIDDEN"
           },
           "404": {
-            "description": "Not found. Body discriminates by `error.code`:\n- `SERVICE_NOT_FOUND` - unknown service id\n- `LTR_NOT_AVAILABLE` - service does not offer the requested duration\n- `WEBHOOK_ENDPOINT_NOT_FOUND` - `webhook_endpoint_id` is unknown or belongs to another user\n",
+            "description": "Not found. Body discriminates by `error.code`:\n- `SERVICE_NOT_FOUND` - unknown service id, or a UK service that is not available to this account\n- `LTR_NOT_AVAILABLE` - service does not offer the requested duration\n- `WEBHOOK_ENDPOINT_NOT_FOUND` - `webhook_endpoint_id` is unknown or belongs to another user\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -1909,7 +2040,7 @@
             }
           },
           "409": {
-            "description": "Conflicts. Body discriminates by `error.code`:\n- `IDEMPOTENCY_CONFLICT` - same key, different body\n- `IDEMPOTENCY_REPLAY_IN_FLIGHT` - duplicate while original processes\n- `PRICE_OVER_CAP` - lowest available price exceeds `max_price_cents`; see `PriceOverCapError`\n",
+            "description": "Conflicts. Body discriminates by `error.code`:\n- `IDEMPOTENCY_CONFLICT` - same key, different body\n- `IDEMPOTENCY_REPLAY_IN_FLIGHT` - duplicate while original processes\n- `PRICE_OVER_CAP` - lowest available price exceeds `max_price_cents` (for a UK 3-day rental with `auto_renew`, the rental plus its next term); see `PriceOverCapError`\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -2304,7 +2435,7 @@
           "Rentals"
         ],
         "summary": "Enable or disable auto-renew on a rental",
-        "description": "Sets the `auto_renew` flag to an explicit state. Unlike a toggle,\ncalling with the same `enabled` value twice is safe (idempotent by\nconstruction). No `Idempotency-Key` header is required.\n\nWhen `enabled: true`, the rental will automatically renew for the same\nduration at expiry, charged to your balance shortly before\n`paid_until`. When `enabled: false`, the rental expires normally when\n`expires_at` is reached.\n\nTurning auto-renew off after the next term was already charged refunds\nthat charge to your balance. If the renewal is already under way, the\ncall returns `400 VALIDATION_ERROR` (\"This rental is already renewing\nand the next term is paid. Turn auto-renew off after it renews.\") and\nauto-renew stays on.\n\nReturns `400 VALIDATION_ERROR` if the rental has already expired.\n",
+        "description": "Sets the `auto_renew` flag to an explicit state. Unlike a toggle,\ncalling with the same `enabled` value twice is safe (idempotent by\nconstruction). No `Idempotency-Key` header is required.\n\nWhen `enabled: true`, the rental will automatically renew for the same\nduration at expiry, charged to your balance shortly before\n`paid_until`. When `enabled: false`, the rental expires normally when\n`expires_at` is reached.\n\nTurning auto-renew off after the next term was already charged refunds\nthat charge to your balance. If the renewal is already under way, the\ncall returns `400 VALIDATION_ERROR` (\"This rental is already renewing\nand the next term is paid. Turn auto-renew off after it renews.\") and\nauto-renew stays on.\n\n## UK rentals\n\nOn a UK rental within 5 days of its end (`auto_renew_charges_now` is\n`true`; a 3-day rental: always), `enabled: true` charges the next term\nfirst, at once, and turns auto-renew on only when that charge went\nthrough; the response shows it in `next_term_charged_cents`. A balance\nthat cannot cover it returns `402 INSUFFICIENT_BALANCE` and nothing\nchanges. Send `max_price_cents` to refuse a charge above the amount you\nexpect: above it the call returns `409 PRICE_OVER_CAP` and charges\nnothing.\n\nOnce a UK rental's next term is locked in (in the last 4 days of a term\nit can already be), `enabled: false` returns `400 VALIDATION_ERROR`\n(\"Auto-renew can't be turned off this close to the renewal. This term\nwill renew.\") and auto-renew stays on; the charge stays.\n\nReturns `400 VALIDATION_ERROR` if the rental has already expired.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/RentalId"
@@ -2371,8 +2502,28 @@
           "401": {
             "$ref": "#/components/responses/UNAUTHENTICATED"
           },
+          "402": {
+            "description": "Payment refused. Body discriminates by `error.code`:\n- `INSUFFICIENT_BALANCE` - turning auto-renew on charges the next term at once (a UK rental within 5 days of its end) and the balance cannot cover it; nothing is charged and auto-renew stays off\n- `ORDER_LIMIT_EXCEEDED` / `DAILY_SPEND_CAP_EXCEEDED` - the key's spending limits; nothing is charged or turned on\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "$ref": "#/components/responses/NOT_FOUND"
+          },
+          "409": {
+            "description": "`PRICE_OVER_CAP` - the turn-on charges the next term at once and\nthat charge is above `max_price_cents`; `details` carries\n`max_price_cents` and `available_price_cents`. Nothing is charged.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceOverCapError"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/RATE_LIMITED"
@@ -5829,7 +5980,7 @@
     },
     "rental.created": {
       "post": {
-        "summary": "Fired when a long-term rental is created via the API.",
+        "summary": "Fired when a long-term rental is created via the API, including a number kept for 30 days through POST /verifications/{id}/keep (once the rental exists).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5943,7 +6094,7 @@
     },
     "rental.auto_renew_disabled": {
       "post": {
-        "summary": "Fired when auto-renew is turned off because the next term could not be paid or renewed - shortly before paid_until when the balance cannot cover it, or after a renewal landed unpaid.",
+        "summary": "Fired when auto-renew is turned off because the next term could not be paid or renewed - shortly before paid_until when the balance cannot cover it (a UK rental - 4.5 days before it), or after a renewal landed unpaid.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -6727,6 +6878,7 @@
         "properties": {
           "country": {
             "type": "string",
+            "description": "The country listed, normalized (`country=gb` is listed as `uk`).",
             "example": "us"
           },
           "services": {
@@ -6759,6 +6911,7 @@
           "status",
           "phone_number",
           "service_name",
+          "country",
           "charged_price_cents",
           "expires_at",
           "can_cancel",
@@ -6766,7 +6919,8 @@
           "reuse_counter",
           "allow_reuse",
           "allow_paid_reuse",
-          "paid_reuse_price_cents"
+          "paid_reuse_price_cents",
+          "kept_rental_id"
         ],
         "additionalProperties": false,
         "properties": {
@@ -6803,6 +6957,12 @@
           "service_name": {
             "type": "string",
             "example": "Telegram"
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^[a-z]{2}$",
+            "description": "The number's country, lowercased (`us` or `uk`). A UK number starts with `+44`.",
+            "example": "us"
           },
           "charged_price_cents": {
             "type": "integer",
@@ -6847,11 +7007,11 @@
           },
           "allow_reuse": {
             "type": "boolean",
-            "description": "Free reuse is currently available."
+            "description": "Free reuse is currently available. False once the number is kept for 30 days."
           },
           "allow_paid_reuse": {
             "type": "boolean",
-            "description": "Paid reuse is currently available. STR rentals only."
+            "description": "Paid reuse is currently available. STR rentals only. False once the number is kept for 30 days."
           },
           "paid_reuse_price_cents": {
             "type": "integer",
@@ -6865,6 +7025,17 @@
           "refunded_cents": {
             "type": "integer",
             "description": "Set on the response of a successful POST /cancel. Not present otherwise."
+          },
+          "kept_rental_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RentalId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The 30-day rental this number became through POST /verifications/{id}/keep, once it exists. Null otherwise, also while a keep is still being set up."
           }
         }
       },
@@ -6949,8 +7120,12 @@
           },
           "country": {
             "type": "string",
-            "pattern": "^[a-z]{2}$",
-            "default": "us"
+            "maxLength": 8,
+            "examples": [
+              "us",
+              "uk"
+            ],
+            "description": "Optional. `us` or `uk`, case-insensitive (`gb` is read as `uk`).\nOmitted, the number comes from the service's own country. It is\nonly checked against the service, never used to pick one: `us` is\naccepted on every service for compatibility and changes nothing (a\nUK service id still buys a UK number), and any other value that\ndoes not match the service - `uk` on a US service, `de` - returns\n`400 VALIDATION_ERROR`. List UK services with\n`GET /v1/services?country=uk`.\n"
           },
           "max_price_cents": {
             "type": "integer",
@@ -6965,6 +7140,21 @@
               }
             ],
             "description": "If set, scope this verification's webhook events to this endpoint only."
+          }
+        }
+      },
+      "KeepRequest": {
+        "type": "object",
+        "required": [
+          "accept_charge_cents"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "accept_charge_cents": {
+            "type": "integer",
+            "const": 1000,
+            "description": "Must equal the Keep for 30 days price, 1000 ($10.00). Explicit consent guard against accidental charges.",
+            "example": 1000
           }
         }
       },
@@ -7038,7 +7228,17 @@
                   "available_price_cents": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "Lowest currently available price. Fluctuates with demand and stock."
+                    "description": "Lowest currently available price. Fluctuates with demand and\nstock. When the purchase charges two terms at once, or a\nturn-on of auto-renew charges the next term, this is the\ntotal that would be charged.\n"
+                  },
+                  "rental_price_cents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "`POST /v1/rentals` only, for a UK 3-day rental bought with\n`auto_renew: true`: the price of the rental itself. Added\nto `next_term_price_cents` it makes `available_price_cents`.\n"
+                  },
+                  "next_term_price_cents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "`POST /v1/rentals` only, for a UK 3-day rental bought with\n`auto_renew: true`: the price of its next term, charged\nright after the purchase.\n"
                   }
                 }
               }
@@ -7185,7 +7385,9 @@
           "rental_type",
           "charged_price_cents",
           "auto_renew",
+          "auto_renew_charges_now",
           "next_renewal_price_cents",
+          "next_term_charged_cents",
           "payment_due",
           "re_rent_available",
           "re_rent_price_cents",
@@ -7236,7 +7438,7 @@
           "country": {
             "type": "string",
             "pattern": "^[a-z]{2}$",
-            "description": "ISO-3166-1 alpha-2, lowercased.",
+            "description": "The number's country, lowercased (`us` or `uk`). A UK number starts with `+44`.",
             "example": "us"
           },
           "duration": {
@@ -7277,10 +7479,23 @@
             "description": "Whether the rental will automatically renew at expiry.",
             "example": false
           },
+          "auto_renew_charges_now": {
+            "type": "boolean",
+            "description": "`true` when turning auto-renew on right now charges the next term\nat once: auto-renew is off, the rental is a UK rental within 5 days\nof its end (a UK 3-day rental: always) and still active. `false`\notherwise, always for a US rental.\n",
+            "example": false
+          },
           "next_renewal_price_cents": {
             "type": "integer",
             "description": "Estimated cost of the next auto-renewal at current pricing.",
             "example": 2500
+          },
+          "next_term_charged_cents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "What the next term was charged ahead of its renewal, in cents,\nwhile that charge stands: taken when auto-renew was turned on\nwithin 5 days of the end, at the purchase of a UK 3-day rental\nwith auto-renew, or by the renewal schedule (a UK rental: 5 days\nbefore the end; a US rental: in the last hour). `null` while the\nnext term is not charged, and again once the renewal has used the\ncharge or it was refunded.\n",
+            "example": null
           },
           "payment_due": {
             "oneOf": [
@@ -7373,20 +7588,23 @@
           },
           "country": {
             "type": "string",
-            "pattern": "^[a-z]{2}$",
-            "default": "us",
-            "description": "ISO-3166-1 alpha-2, lowercased. Only `us` is supported."
+            "maxLength": 8,
+            "examples": [
+              "us",
+              "uk"
+            ],
+            "description": "Optional. `us` or `uk`, case-insensitive (`gb` is read as `uk`).\nOmitted, the number comes from the service's own country. It is\nonly checked against the service, never used to pick one: `us` is\naccepted on every service for compatibility and changes nothing (a\nUK service id still rents a UK number), and any other value that\ndoes not match the service - `uk` on a US service, `de` - returns\n`400 VALIDATION_ERROR`.\n"
           },
           "auto_renew": {
             "type": "boolean",
             "default": false,
-            "description": "Automatically renew the rental for the same duration at expiry."
+            "description": "Automatically renew the rental for the same duration. A UK rental\ncharges its next term 5 days before its end, and a UK 3-day\nrental bought with auto-renew on charges its next term right\nafter the purchase too, so two terms are paid at purchase.\n"
           },
           "max_price_cents": {
             "type": "integer",
             "minimum": 1,
             "maximum": 1000000,
-            "description": "Optional price ceiling. Drift within the cap charges silently;\ndrift above the cap returns `409 PRICE_OVER_CAP` with the current\navailable price in the error details so callers can decide whether\nto retry with a higher cap. Omit to require an exact match to the\ncurrent catalog price.\n"
+            "description": "Optional price ceiling. Drift within the cap charges silently;\ndrift above the cap returns `409 PRICE_OVER_CAP` with the current\navailable price in the error details so callers can decide whether\nto retry with a higher cap. Omit to require an exact match to the\ncurrent catalog price. When the purchase also charges the next\nterm (a UK 3-day rental with `auto_renew: true`), the cap covers\nboth charges together.\n"
           },
           "webhook_endpoint_id": {
             "allOf": [
@@ -7449,6 +7667,12 @@
           "enabled": {
             "type": "boolean",
             "description": "`true` to enable auto-renew; `false` to disable. Explicit state\n(not a toggle) - calling with the same value twice is safe.\n"
+          },
+          "max_price_cents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "Optional ceiling for a turn-on that charges the next term at once\n(`auto_renew_charges_now` is `true`: a UK rental within 5 days of\nits end). A charge above it returns `409 PRICE_OVER_CAP` and\ncharges nothing. Omitted, the charge is whatever the next term\ncosts. No effect on any other call.\n"
           }
         }
       },
@@ -9614,6 +9838,8 @@
           "COMPLETE_NOT_ALLOWED",
           "REUSE_NOT_ALLOWED",
           "REUSE_RATE_LIMITED",
+          "KEEP_NOT_AVAILABLE",
+          "KEEP_IN_PROGRESS",
           "INTERNAL_ERROR",
           "PROXY_PLAN_NOT_FOUND",
           "PROXY_NOT_FOUND",
@@ -9697,7 +9923,7 @@
               },
               "details": {
                 "type": "object",
-                "description": "Optional structured payload. Present for PRICE_OVER_CAP (available_price_cents, max_price_cents), VALIDATION_ERROR (issues[], or min_amount_cents on a deposit under the coin's minimum), PROXY_GEO_CONFLICT (issues[]), PERMISSION_DENIED (permission, required_permission, settings_url, or reason: connection_not_allowed), ORDER_LIMIT_EXCEEDED and DAILY_SPEND_CAP_EXCEEDED (limit_cents, remaining_cents, settings_url), DEPOSIT_LIMIT_REACHED (reason: open_deposits or daily_deposits, limit), and SERVICE_UNAVAILABLE (reason: connected_app_purchases_paused).",
+                "description": "Optional structured payload. Present for PRICE_OVER_CAP (available_price_cents, max_price_cents, and rental_price_cents and next_term_price_cents when a rental also charges its next term), VALIDATION_ERROR (issues[], or min_amount_cents on a deposit under the coin's minimum), PROXY_GEO_CONFLICT (issues[]), PERMISSION_DENIED (permission, required_permission, settings_url, or reason: connection_not_allowed), ORDER_LIMIT_EXCEEDED and DAILY_SPEND_CAP_EXCEEDED (limit_cents, remaining_cents, settings_url), DEPOSIT_LIMIT_REACHED (reason: open_deposits or daily_deposits, limit), and SERVICE_UNAVAILABLE (reason: connected_app_purchases_paused).",
                 "additionalProperties": true
               }
             }
@@ -10813,6 +11039,66 @@
                 "code": "REUSE_RATE_LIMITED",
                 "message": "Too many reuse attempts on this verification. Try again shortly.",
                 "docs_url": "https://dashboard.voidmob.com/developers/docs?doc=errors#reuse_rate_limited",
+                "request_id": "req_01HXYZ123456789ABCDEFG"
+              }
+            }
+          }
+        }
+      },
+      "KEEP_NOT_AVAILABLE": {
+        "description": "409 - This number can no longer be kept for 30 days. Nothing was charged.",
+        "headers": {
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/X-RateLimit-Limit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/X-RateLimit-Remaining"
+          },
+          "X-RateLimit-Reset": {
+            "$ref": "#/components/headers/X-RateLimit-Reset"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "success": false,
+              "error": {
+                "code": "KEEP_NOT_AVAILABLE",
+                "message": "This number can no longer be kept for 30 days. Nothing was charged.",
+                "docs_url": "https://dashboard.voidmob.com/developers/docs?doc=errors#keep_not_available",
+                "request_id": "req_01HXYZ123456789ABCDEFG"
+              }
+            }
+          }
+        }
+      },
+      "KEEP_IN_PROGRESS": {
+        "description": "409 - This number is already kept, or a keep is being set up. Read kept_rental_id on the verification.",
+        "headers": {
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/X-RateLimit-Limit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/X-RateLimit-Remaining"
+          },
+          "X-RateLimit-Reset": {
+            "$ref": "#/components/headers/X-RateLimit-Reset"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "success": false,
+              "error": {
+                "code": "KEEP_IN_PROGRESS",
+                "message": "This number is already kept, or a keep is being set up. Read kept_rental_id on the verification.",
+                "docs_url": "https://dashboard.voidmob.com/developers/docs?doc=errors#keep_in_progress",
                 "request_id": "req_01HXYZ123456789ABCDEFG"
               }
             }
