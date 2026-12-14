@@ -42,6 +42,9 @@ const ORDER_CHARS = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const orderNumber = (prefix: "SMS" | "LTR" | "DED"): string =>
   `${prefix}${Array.from({ length: 6 }, () => ORDER_CHARS[rnd(0, ORDER_CHARS.length - 1)]).join("")}`;
 const phone = (dial = "+1"): string => `${dial}${rnd(200, 989)}${rnd(200, 989)}${rnd(1000, 9999)}`;
+// UK numbers come from the range set aside for drama (07700 900000-900999): never a real line.
+const ukPhone = (): string => `+447700900${rnd(100, 999)}`;
+const smsPhone = (country: string): string => (country === "uk" ? ukPhone() : phone());
 const smsCode = (): string => String(rnd(100000, 999999));
 const ip = (): string => `${rnd(11, 223)}.${rnd(1, 254)}.${rnd(1, 254)}.${rnd(1, 254)}`;
 const iso = (offsetMs = 0): string => new Date(Date.now() + offsetMs).toISOString();
@@ -75,6 +78,25 @@ const SERVICES: SmsService[] = [
   { id: "svc_tiktok", name: "TikTok", quoted_price_cents: 250, available: true, ltr_7d_price_cents: 900 },
   { id: "svc_openai", name: "OpenAI", quoted_price_cents: 300, available: true, ltr_7d_price_cents: 1100, ltr_30d_price_cents: 3000 },
 ];
+
+// UK services (GET /v1/services?country=uk): their own ids, names that read like the US ones.
+const UK_SERVICES: SmsService[] = [
+  { id: "svc_whatsapp_uk", name: "WhatsApp", quoted_price_cents: 320, available: true, ltr_3d_price_cents: 700, ltr_7d_price_cents: 1200, ltr_14d_price_cents: 1900, ltr_30d_price_cents: 3200 },
+  { id: "svc_telegram_uk", name: "Telegram", quoted_price_cents: 200, available: true, ltr_3d_price_cents: 450, ltr_7d_price_cents: 800, ltr_14d_price_cents: 1300, ltr_30d_price_cents: 2200 },
+  { id: "svc_google_uk", name: "Google", quoted_price_cents: 240, available: true, ltr_7d_price_cents: 900, ltr_30d_price_cents: 2600 },
+];
+
+/** A service of either country, with the country its numbers are in. */
+const findSmsService = (id: unknown): { svc: SmsService; country: "us" | "uk" } | null => {
+  const us = SERVICES.find((s) => s.id === id);
+  if (us) return { svc: us, country: "us" };
+  const uk = UK_SERVICES.find((s) => s.id === id);
+  return uk ? { svc: uk, country: "uk" } : null;
+};
+
+// Keep for 30 days: a flat price, within 24 hours of the verification's first code.
+const KEEP_PRICE_CENTS = 1000;
+const KEEP_WINDOW_MS = 24 * 60 * MINUTE;
 
 // Real live retail prices (public dashboard prices); hk is out of stock to demo that path.
 const DEDICATED_COUNTRIES: DedicatedCountry[] = [
@@ -288,12 +310,14 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
       phone_number: "+12025550143",
       service_id: "svc_telegram",
       service_name: "Telegram",
-      country: "US",
+      country: "us",
       duration: "7D",
       rental_type: "rental",
       charged_price_cents: 600,
       auto_renew: false,
+      auto_renew_charges_now: false,
       next_renewal_price_cents: 600,
+      next_term_charged_cents: null,
       re_rent_available: true,
       re_rent_price_cents: 600,
       re_rent_blocked_at: null,
@@ -386,13 +410,18 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
     // ── SMS services ──
     if (method === "GET" && rawPath === "/v1/services") {
       const q = query.get("q")?.trim().toLowerCase();
-      return ok({ country: "us", services: q ? SERVICES.filter((s) => s.name.toLowerCase().includes(q)) : SERVICES });
+      // Like prod: us by default, gb is read as uk, any other country lists nothing.
+      const raw = (query.get("country") ?? "us").trim().toLowerCase();
+      const country = raw === "gb" ? "uk" : raw;
+      const listed = country === "us" ? SERVICES : country === "uk" ? UK_SERVICES : [];
+      return ok({ country, services: q ? listed.filter((s) => s.name.toLowerCase().includes(q)) : listed, fetched_at: iso() });
     }
 
     // ── verifications ──
     if (method === "POST" && rawPath === "/v1/verifications") {
-      const svc = SERVICES.find((s) => s.id === body.service_id);
-      if (!svc) return fail(404, "SERVICE_NOT_FOUND", "Service not found.");
+      const found = findSmsService(body.service_id);
+      if (!found) return fail(404, "SERVICE_NOT_FOUND", "Service not found.");
+      const { svc, country } = found;
       if (body.max_price_cents != null && svc.quoted_price_cents > Number(body.max_price_cents)) {
         return fail(409, "PRICE_OVER_CAP", "Current price exceeds the supplied max_price_cents.", {
           max_price_cents: Number(body.max_price_cents),
@@ -406,9 +435,10 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
         id,
         display_id: orderNumber("SMS"),
         status: "waiting_for_code",
-        phone_number: phone(),
+        phone_number: smsPhone(country),
         service_id: svc.id,
         service_name: svc.name,
+        country,
         charged_price_cents: svc.quoted_price_cents,
         expires_at: iso(VERIFICATION_WINDOW_MS),
         can_cancel: true,
@@ -417,6 +447,7 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
         allow_reuse: false,
         allow_paid_reuse: true,
         paid_reuse_price_cents: 50,
+        kept_rental_id: null,
       };
       db.add(db.verifications, id, v);
       db.createdAtMs.set(id, Date.now());
@@ -443,6 +474,57 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
         if (refund > 0) db.balanceCents += refund;
         v.status = "cancelled";
         return ok({ verification: { id: v.id, status: v.status, refunded_cents: refund } });
+      }
+      if (method === "POST" && seg[3] === "keep") {
+        if (body.accept_charge_cents !== KEEP_PRICE_CENTS) {
+          return fail(400, "VALIDATION_ERROR", `accept_charge_cents must equal the Keep for 30 days price (${KEEP_PRICE_CENTS}).`);
+        }
+        if (v.kept_rental_id) {
+          return fail(409, "KEEP_IN_PROGRESS", "This number is already kept, or a keep is being set up. Read kept_rental_id on the verification.");
+        }
+        const codeAt = Date.parse(settleVerification(v).code_received_at ?? "");
+        if (v.status !== "code_received" || !(Date.now() - codeAt < KEEP_WINDOW_MS)) {
+          return fail(409, "KEEP_NOT_AVAILABLE", "This number can no longer be kept for 30 days. Nothing was charged.");
+        }
+        const paid = charge(KEEP_PRICE_CENTS);
+        if (paid) return paid;
+        const svc = findSmsService(v.service_id)?.svc;
+        const id = uid("ren_");
+        const r: Rental = {
+          id,
+          display_id: orderNumber("LTR"),
+          status: "active",
+          phone_number: v.phone_number,
+          service_id: v.service_id,
+          service_name: v.service_name,
+          country: v.country ?? "us",
+          duration: "30D",
+          rental_type: "rental",
+          charged_price_cents: KEEP_PRICE_CENTS,
+          auto_renew: false,
+          auto_renew_charges_now: false,
+          // Renewals are at the service's normal 30-day price, not the keep price.
+          next_renewal_price_cents: svc?.ltr_30d_price_cents || KEEP_PRICE_CENTS,
+          next_term_charged_cents: null,
+          re_rent_available: false,
+          re_rent_price_cents: null,
+          re_rent_blocked_at: null,
+          created_at: iso(),
+          paid_until: iso(30 * DAY),
+          expires_at: iso(30 * DAY),
+          can_cancel: false,
+          cancel_window_expires_at: null,
+          messages: [],
+        };
+        db.add(db.rentals, id, r);
+        db.createdAtMs.set(id, Date.now());
+        v.kept_rental_id = id;
+        v.allow_reuse = false;
+        v.allow_paid_reuse = false;
+        return ok(r, 201);
+      }
+      if (method === "POST" && seg[3] === "reuse" && v.kept_rental_id) {
+        return fail(409, "REUSE_NOT_ALLOWED", "This number is kept as a rental and can no longer be reused as a verification.");
       }
       // paid reuse (/reuse/paid) is more specific than free reuse (/reuse) - match it first
       if (method === "POST" && seg[3] === "reuse" && seg[4] === "paid") {
@@ -475,8 +557,9 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
       return okPage(page, nextCursor);
     }
     if (rawPath === "/v1/rentals" && method === "POST") {
-      const svc = SERVICES.find((s) => s.id === body.service_id);
-      if (!svc) return fail(404, "SERVICE_NOT_FOUND", "Service not found.");
+      const found = findSmsService(body.service_id);
+      if (!found) return fail(404, "SERVICE_NOT_FOUND", "Service not found.");
+      const { svc, country } = found;
       const duration = String(body.duration ?? "");
       const tierPrice: Record<string, number | undefined> = {
         "3D": svc.ltr_3d_price_cents,
@@ -500,15 +583,19 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
         id,
         display_id: orderNumber("LTR"),
         status: "active",
-        phone_number: phone(),
+        phone_number: smsPhone(country),
         service_id: svc.id,
         service_name: svc.name,
-        country: "US",
+        country,
         duration,
         rental_type: "rental",
         charged_price_cents: price,
         auto_renew: false,
+        // A UK 3-day rental is always within 5 days of its end: turning
+        // auto-renew on charges its next term at once.
+        auto_renew_charges_now: country === "uk" && days <= 5,
         next_renewal_price_cents: price,
+        next_term_charged_cents: null,
         re_rent_available: false,
         re_rent_price_cents: null,
         re_rent_blocked_at: null,
@@ -553,7 +640,24 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
       }
       if (method === "POST" && seg[3] === "auto_renew") {
         if (typeof body.enabled !== "boolean") return fail(400, "VALIDATION_ERROR", "enabled must be a boolean.");
+        if (body.enabled && !r.auto_renew && r.auto_renew_charges_now) {
+          // A UK rental near its end: the next term is charged first, under the caller's cap.
+          if (body.max_price_cents != null && r.next_renewal_price_cents > Number(body.max_price_cents)) {
+            return fail(409, "PRICE_OVER_CAP", "The next term costs more than max_price_cents.", {
+              max_price_cents: Number(body.max_price_cents),
+              available_price_cents: r.next_renewal_price_cents,
+            });
+          }
+          const paid = charge(r.next_renewal_price_cents);
+          if (paid) return paid;
+          r.next_term_charged_cents = r.next_renewal_price_cents;
+        } else if (!body.enabled && r.next_term_charged_cents != null) {
+          // Turned off before the renewal: the charge for the next term is refunded.
+          db.balanceCents += r.next_term_charged_cents;
+          r.next_term_charged_cents = null;
+        }
         r.auto_renew = body.enabled;
+        r.auto_renew_charges_now = !r.auto_renew && r.country === "uk" && Date.parse(r.expires_at) - Date.now() <= 5 * DAY;
         return ok(r);
       }
     }

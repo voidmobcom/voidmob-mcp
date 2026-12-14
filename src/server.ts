@@ -27,7 +27,7 @@ export const VERSION = (JSON.parse(readFileSync(join(__dirname, "../package.json
 export const HOSTED_MAX_TOOL_INPUT_ELEMENTS = 64;
 
 const ABOUT = [
-  "VoidMob sells US non-VoIP SMS verifications and rentals, dedicated numbers, eSIM data plans and mobile proxies from a prepaid USD balance topped up with crypto.",
+  "VoidMob sells US and UK non-VoIP SMS verifications and rentals, dedicated numbers, eSIM data plans and mobile proxies from a prepaid USD balance topped up with crypto.",
   "Every purchase, renewal and top-up debits the balance immediately.",
 ];
 

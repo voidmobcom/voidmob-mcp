@@ -1,6 +1,6 @@
 ---
 name: voidmob
-description: Receive an SMS verification code (OTP) on a real US non-VoIP mobile number, rent a number for days or keep a private dedicated number (several countries, SMS from any service), route traffic through a 4G/5G mobile carrier IP in a chosen country (rotating or dedicated proxy, HTTP or SOCKS5), or buy an eSIM data plan for mobile data abroad. Paid from a prepaid USD balance the user funds with crypto. Use when the user needs a phone number to receive a verification code for their own account, a mobile IP by country (an alternative to residential proxies), or travel data. Uses the VoidMob MCP tools (hosted at https://mcp.voidmob.com/mcp, or @voidmob/mcp locally) or the REST API with curl. Needs the user's approval before every purchase, unless they turned on buy-without-asking; curl also needs VOIDMOB_API_KEY.
+description: Receive an SMS verification code (OTP) on a real US or UK non-VoIP mobile number, rent a number for days or keep a private dedicated number (several countries, SMS from any service), route traffic through a 4G/5G mobile carrier IP in a chosen country (rotating or dedicated proxy, HTTP or SOCKS5), or buy an eSIM data plan for mobile data abroad. Paid from a prepaid USD balance the user funds with crypto. Use when the user needs a phone number to receive a verification code for their own account, a mobile IP by country (an alternative to residential proxies), or travel data. Uses the VoidMob MCP tools (hosted at https://mcp.voidmob.com/mcp, or @voidmob/mcp locally) or the REST API with curl. Needs the user's approval before every purchase, unless they turned on buy-without-asking; curl also needs VOIDMOB_API_KEY.
 license: MIT
 compatibility: Needs the VoidMob MCP server (hosted https://mcp.voidmob.com/mcp, or @voidmob/mcp with Node.js 22+), or a shell with curl and outbound HTTPS to dashboard.voidmob.com (jq optional). Curl reads the API key from the VOIDMOB_API_KEY environment variable.
 metadata:
@@ -22,8 +22,8 @@ metadata:
 
 One prepaid USD balance buys:
 
-- **SMS verification**: a real US non-VoIP mobile number for one service, open up to 15 minutes. If no SMS arrives, the price is refunded automatically.
-- **Long-term rental**: a US number for one service for 3, 7, 14 or 30 days.
+- **SMS verification**: a real US or UK non-VoIP mobile number for one service, open up to 15 minutes. If no SMS arrives, the price is refunded automatically.
+- **Long-term rental**: a US or UK number for one service for 3, 7, 14 or 30 days. After a verification gets its code, its number can be kept as a 30-day rental for a flat $10.00.
 - **Dedicated number**: a private number in one of several countries, billed monthly, receives SMS from any service.
 - **Mobile proxy**: shared 4G/5G IPs billed per GB (rotating or sticky, country and city targeting), or a Standard dedicated modem with unmetered data.
 - **eSIM**: mobile data plans for travel, installed by QR code or LPA string.
@@ -59,14 +59,14 @@ Unless the owner set optional spending limits on the key, it can spend the whole
 
 | Flow | MCP tools |
 |---|---|
-| SMS verification, rental | `search_sms_services`, `rent_number`, `get_rental` (`wait_seconds` waits for the code), `cancel_rental`, `reuse_number`, `re_rent_rental` |
+| SMS verification, rental | `search_sms_services` (`country='uk'` for UK numbers), `rent_number`, `get_rental` (`wait_seconds` waits for the code), `cancel_rental`, `reuse_number`, `keep_number`, `re_rent_rental` |
 | Dedicated number | `search_dedicated_countries`, `purchase_dedicated_number`, `get_rental` (reads `ded_` numbers too; `wait_seconds` waits for the next SMS), `toggle_auto_renew` |
 | Proxy | `search_proxies`, `purchase_proxy`, `get_proxy_status` (status, connection URLs, lists), `create_proxy_list`, `update_proxy_list`, `delete_proxy_list`, `rotate_proxy_ip`, `regenerate_proxy_password`, `renew_proxy`, `topup_proxy`, `toggle_auto_renew` |
 | eSIM | `search_esim_plans`, `purchase_esim`, `get_esim_status` (`include_qr` for the QR image), `topup_esim` |
 | Balance, lost results | `get_account`, `list_orders` (`kind`, `status`, `cursor`), `get_geo` |
 | Add funds | `create_deposit` (exact amount, network, address; spends nothing), `get_deposit` (status; without an id, the coins with minimums and the newest deposits) |
 
-Every MCP buy, renewal, top-up and paid reuse takes the approved price as `max_price_cents`; if the price rose, nothing is charged and the tool returns the new price to confirm again.
+Every MCP buy, renewal, top-up, paid reuse and keep takes the approved price as `max_price_cents`; if the price rose, nothing is charged and the tool returns the new price to confirm again.
 
 **Access.** The connection has a permission level the account owner chose: View (reads), Manage (also create deposits, cancel, free reuse, rotate, lists, passwords, auto-renew off) or Buy (everything). You only see the tools your level allows; the server instructions and `get_account` name the level. If a purchase is wanted and the tool is missing or answers `PERMISSION_DENIED`, nothing was charged: tell the user the level needed and give them the `settings_url` from the answer (https://dashboard.voidmob.com/account/connected-apps for an app, /developers/api-keys for a key). Only the owner can raise it; never look for a way around it. App connections can never turn auto-renew on, create IP-whitelist proxy lists or create webhook endpoints: the user does those in the dashboard or with an API key.
 
@@ -109,7 +109,8 @@ In the examples below, `$IDEM` is a new key made as in rule 4 for that one purch
 ```bash
 # 1. Find the service and price (show it, get a yes)
 curl -sS -m 30 -H "$H" "$API/services?q=telegram" | jq '.data.services[] | {id,name,quoted_price_cents,available}'
-# 2. Buy (US number)
+#    UK numbers: add &country=uk. A UK service has its own id, and that id buys a UK number.
+# 2. Buy
 IDEM=$(uuidgen 2>/dev/null || openssl rand -hex 16); echo "$IDEM"
 curl -sS -m 60 -X POST "$API/verifications" -H "$H" -H "Content-Type: application/json" \
   -H "Idempotency-Key: $IDEM" -d '{"service_id":"svc_telegram","max_price_cents":35}'
@@ -130,7 +131,7 @@ done
 - `cancelled`: refunded (no SMS in time). `expired` (rare): closed without a refund, for services marked non-refundable or a refund that could not be applied; the user can contact support.
 - Cancel only if the user gives up before any SMS and `can_cancel` is true: `POST /verifications/{id}/cancel` with a new `Idempotency-Key`.
 
-Reuse, rentals and details: [references/sms.md](references/sms.md).
+Reuse, keeping the number for 30 days, rentals and details: [references/sms.md](references/sms.md).
 
 ## Dedicated number
 
@@ -202,6 +203,7 @@ curl -sS -m 90 -X POST "$API/esims" -H "$H" -H "Content-Type: application/json" 
 | `IDEMPOTENCY_REPLAY_IN_FLIGHT` (409) | Still running, or the first attempt was dropped. Wait `Retry-After` and resend once with the same key; if it still says this, check the lists and `GET /me` before any new purchase. |
 | `IDEMPOTENCY_CONFLICT` (409) | Key reused with another body. Check whether the first purchase landed. |
 | `CANCEL_NOT_ALLOWED`, `ALREADY_COMPLETED` (409) | An SMS arrived or the window passed. No refund due; read the code. |
+| `KEEP_NOT_AVAILABLE`, `KEEP_IN_PROGRESS` (409) | This number cannot be kept (nothing charged, or refunded as the message says), or it is already kept or being set up: read `kept_rental_id`. Do not retry. |
 | `PROXY_NOT_READY` (409) | Still provisioning. Keep polling. |
 | `PROVISIONING_FAILED` (502) | Refunded automatically. Ask before trying again. |
 | `*_NOT_FOUND` (404) | Wrong id or not this account. Re-list. |

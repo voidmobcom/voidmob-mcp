@@ -222,7 +222,7 @@ describe("stdio startup", () => {
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const build = await prepareServer({ VOIDMOB_API_KEY: freshKey(), VOIDMOB_AUTONOMOUS: "1" });
     const client = await connect(build());
-    expect((await client.listTools()).tools).toHaveLength(28);
+    expect((await client.listTools()).tools).toHaveLength(29);
     expect(client.getInstructions()).not.toContain("Auto-mode is on");
     const lines = stderr.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("permission and limits"));
     expect(lines).toHaveLength(1);

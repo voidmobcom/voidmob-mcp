@@ -10,7 +10,7 @@
 
 # VoidMob MCP
 
-Real mobile infrastructure for AI agents: US non-VoIP numbers for SMS verification codes, private dedicated numbers, 4G/5G mobile proxies and travel eSIMs. 28 tools, paid from a prepaid USD balance, with permission levels and optional spending limits that VoidMob enforces on every purchase.
+Real mobile infrastructure for AI agents: US and UK non-VoIP numbers for SMS verification codes, private dedicated numbers, 4G/5G mobile proxies and travel eSIMs. 29 tools, paid from a prepaid USD balance, with permission levels and optional spending limits that VoidMob enforces on every purchase.
 
 **Contents:** [Quick start](#quick-start) · [What your agent can do](#what-your-agent-can-do) · [Connect with one URL](#connect-with-one-url) · [Run locally](#run-locally) · [How money works](#how-money-works) · [Owner controls](#owner-controls) · [Tools](#tools) · [Agent skill](#agent-skill) · [Configuration](#configuration)
 
@@ -28,8 +28,8 @@ Fund the balance with crypto at [dashboard.voidmob.com/wallet](https://dashboard
 
 | Service | What the agent does | Try asking |
 |---|---|---|
-| **SMS verifications** | Rents a real US non-VoIP number and waits for the code. Refunded automatically if no SMS arrives | *Get me a number for a Telegram verification* |
-| **Long-term rentals** | Keeps a US number for one service for 3, 7, 14 or 30 days, for repeat codes | *Rent a Telegram number for 7 days* |
+| **SMS verifications** | Rents a real US or UK non-VoIP number and waits for the code. Refunded automatically if no SMS arrives | *Get me a UK number for a Telegram verification* |
+| **Long-term rentals** | Keeps a US or UK number for one service for 3, 7, 14 or 30 days, for repeat codes. A verification's number can also be kept for 30 days once its code arrives | *Rent a Telegram number for 7 days* |
 | **Dedicated numbers** | A private monthly number in several countries that receives SMS from any service | *Which countries have a dedicated number in stock?* |
 | **Mobile proxies** | 4G/5G carrier IPs targeted by country, city or carrier; rotating or dedicated; HTTP or SOCKS5 | *Set up a mobile proxy in Germany* |
 | **eSIMs** | Travel data plans worldwide, with the install QR and top-ups | *Find an eSIM covering Europe with 5 GB for two weeks* |
@@ -288,14 +288,15 @@ The skill runs the REST API with curl on the Bot's computer and reads the secret
 ## How money works
 
 - **Prepaid balance.** Everything is paid from your USD balance, topped up with crypto in the [dashboard](https://dashboard.voidmob.com/wallet). An agent or script can create a deposit and get the address (`create_deposit`). Payment comes from a crypto wallet: yours, or your own automation's. Keep on the balance only what an agent may spend, or set [spending limits](#what-you-choose-when-you-connect).
-- **You approve the price.** Every buy, renewal, top-up and paid reuse carries `max_price_cents`, the price you approved. If the live price is higher, nothing is charged and the agent asks you again with the new price. Every result shows what was charged.
+- **You approve the price.** Every buy, renewal, top-up, paid reuse and kept number carries `max_price_cents`, the price you approved. If the live price is higher, nothing is charged and the agent asks you again with the new price. Every result shows what was charged.
 - **No double charges.** Every purchase carries an idempotency key, so a retry after a dropped connection is never charged twice.
 - **Uncertain result?** The tool says the purchase may have gone through. Check `list_orders`, the matching get tool or `get_account` before buying again.
 
 | Service | Refunds and cancellation |
 |---|---|
 | SMS verification | Open for up to 15 minutes; several codes can arrive. No SMS: refunded automatically. Cancel before any SMS for a full refund (frequent cancellations can pause SMS buying for a while) |
-| Long-term rental | Full refund if cancelled within 60 minutes of purchase |
+| Long-term rental | Full refund if cancelled within 60 minutes of purchase. A UK rental with auto-renew on pays its next term 5 days before it ends |
+| Kept number | A flat $10.00 for 30 days, not refundable. Auto-renew starts off |
 | Dedicated number | Billed monthly, no cancellation. Leave auto-renew off and it expires at the end of the month |
 | eSIM | Can't be cancelled from the MCP once issued. Contact support if one was bought by mistake and never installed |
 | Proxy | Refunded automatically if it can't be provisioned |
@@ -307,7 +308,7 @@ Optional limits for whoever runs the server locally. They work in live and sandb
 | Env var | Effect |
 |---|---|
 | `VOIDMOB_READ_ONLY=1` | View only: tools that spend or change anything are not loaded |
-| `VOIDMOB_MAX_ORDER_CENTS=2500` | Refuses any purchase, renewal, top-up or paid reuse above $25 before it is sent, and auto-renew whose renewal would cost more |
+| `VOIDMOB_MAX_ORDER_CENTS=2500` | Refuses any purchase, renewal, top-up, paid reuse or kept number above $25 before it is sent, and auto-renew whose renewal would cost more |
 | `VOIDMOB_BUDGET_CENTS=5000` | A $50 running limit for this server process. An unclear outcome counts at its full approved price; a purchase that could go over is refused, and auto-renew can't be turned on. A session safety net, not an account limit: it resets on restart and doesn't see purchases made elsewhere |
 | `VOIDMOB_AUTONOMOUS=1` | Auto-mode: the agent may buy without asking, inside the limits, and reports every purchase. Needs `VOIDMOB_BUDGET_CENTS` or a daily limit on the key. It only changes the instructions; every limit still applies. A key with auto-mode on in the dashboard gets the same |
 | `VOIDMOB_TOOLSETS=sms,esim` | Loads only these groups for less context: `sms`, `numbers` (dedicated numbers), `esim`, `proxy`. Account, deposit, order and geo tools always load |
@@ -316,7 +317,7 @@ Optional limits for whoever runs the server locally. They work in live and sandb
 
 ## Tools
 
-28 tools in six groups: 11 need View, 9 Manage and 8 Buy (see [permission levels](#what-you-choose-when-you-connect)). A server loads only the tools its level allows, and a call above it is refused with nothing charged. Every tool returns text plus `structuredContent` matching its `outputSchema`.
+29 tools in six groups: 11 need View, 9 Manage and 9 Buy (see [permission levels](#what-you-choose-when-you-connect)). A server loads only the tools its level allows, and a call above it is refused with nothing charged. Every tool returns text plus `structuredContent` matching its `outputSchema`.
 
 ### Account and deposits (3)
 
@@ -326,17 +327,18 @@ Optional limits for whoever runs the server locally. They work in live and sandb
 | `create_deposit` | Manage | Add funds with crypto: the exact amount, network, address and deadline to pay, and the payment window where you can check the address. Spends nothing |
 | `get_deposit` | View | A deposit's status, how much more to send if it is underpaid, and what was credited; without an id, the coins with their minimums and the 5 newest deposits |
 
-### SMS (7)
+### SMS (8)
 
 | Tool | Level | Description |
 |---|---|---|
-| `search_sms_services` | View | List services with prices |
-| `rent_number` | Buy | Rent a US number: one-time verification (15 min, refunded if no SMS) or long-term rental; takes `max_price_cents` |
+| `search_sms_services` | View | List US or UK services (`country`) with prices; a UK service has its own id |
+| `rent_number` | Buy | Rent a US or UK number (the service id decides): one-time verification (15 min, refunded if no SMS) or long-term rental; takes `max_price_cents` |
 | `get_rental` | View | Read a verification, rental or dedicated number (`ded_`): status, the latest code and received messages; `wait_seconds` waits for a verification's code or a number's next SMS |
 | `cancel_rental` | Manage | Cancel a verification (before any SMS) or long-term rental (within 60 min), with a full refund |
 | `reuse_number` | Manage (paid reuse: Buy) | Free or paid reuse of an earlier verification's number (paid: `max_price_cents`) |
+| `keep_number` | Buy | Keep a verification's number as a 30-day rental for a flat $10.00, within 24 hours of its code (not refundable, auto-renew off); takes `max_price_cents` |
 | `re_rent_rental` | Buy | Re-rent an expired long-term rental's number for another period; takes `max_price_cents` |
-| `toggle_auto_renew` | Manage (turning on: Buy) | Turn auto-renewal on or off for a rental, dedicated number or dedicated proxy (`prx_`) |
+| `toggle_auto_renew` | Manage (turning on: Buy) | Turn auto-renewal on or off for a rental, dedicated number or dedicated proxy (`prx_`); on a UK rental in its last 5 days, turning on charges the next term at once (`max_price_cents` caps it) |
 
 ### Dedicated numbers (2)
 

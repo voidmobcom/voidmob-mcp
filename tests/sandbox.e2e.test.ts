@@ -9,7 +9,7 @@ import { createSandboxHttpClient, READY_AFTER_MS } from "../src/sandbox/mock-htt
 import { getAccountHandler } from "../src/tools/account.js";
 import {
   searchSmsServicesHandler, getRentalHandler, rentNumberHandler,
-  cancelRentalHandler, reuseNumberHandler, reRentRentalHandler, toggleAutoRenewHandler,
+  cancelRentalHandler, reuseNumberHandler, reRentRentalHandler, toggleAutoRenewHandler, keepNumberHandler,
 } from "../src/tools/sms.js";
 import {
   searchDedicatedCountriesHandler, purchaseDedicatedNumberHandler,
@@ -93,6 +93,65 @@ describe("sandbox e2e (every tool resolves against the mock)", () => {
     okResult(await reRentRentalHandler(ctx)({ rental_id: "ren_sandboxexpired1", max_price_cents: 600 }));
     const cancelled = okResult(await cancelRentalHandler(ctx)({ rental_id: id }));
     expect((cancelled.content[0] as { text: string }).text).toContain("Refunded");
+  });
+
+  it("UK numbers: search, buy, keep for 30 days once the code is in", async () => {
+    const text = (r: ToolResult) => (r.content[0] as { text: string }).text;
+    const balance = async () => sc(okResult(await getAccountHandler(ctx)({}))).account.balance.amount_cents as number;
+    const uk = sc(okResult(await searchSmsServicesHandler(ctx)({ country: "uk" })));
+    expect(uk.country).toBe("uk");
+    const svc = (uk.services as Array<{ id: string; name: string; quoted_price_cents: number }>).find((s) => s.name === "Telegram")!;
+    expect(svc.id).not.toBe("svc_telegram");
+    expect(sc(okResult(await searchSmsServicesHandler(ctx)({ country: "gb" }))).services).toEqual(uk.services);
+
+    const ver = sc(okResult(await rentNumberHandler(ctx)({ service_id: svc.id, max_price_cents: svc.quoted_price_cents }))).verification;
+    expect(ver).toMatchObject({ country: "uk", kept_rental_id: null });
+    expect(ver.phone_number).toMatch(/^\+447/);
+
+    // Before the code arrives the number cannot be kept: refused, nothing charged.
+    const before = await balance();
+    const early = await keepNumberHandler(ctx)({ rental_id: ver.id, max_price_cents: 1000 });
+    expect(early.isError).toBe(true);
+    expect(text(early)).toContain("Nothing was charged");
+    expect(await balance()).toBe(before);
+
+    await waitUntilReady();
+    expect(sc(okResult(await getRentalHandler(ctx)({ rental_id: ver.id }))).verification.status).toBe("code_received");
+    const kept = okResult(await keepNumberHandler(ctx)({ rental_id: ver.id, max_price_cents: 1000 }));
+    expect(sc(kept)).toMatchObject({
+      status: "kept",
+      verification_id: ver.id,
+      rental: { country: "uk", duration: "30D", charged_price_cents: 1000, auto_renew: false, phone_number: ver.phone_number, can_cancel: false },
+    });
+    // Renewals are at the service's normal 30-day price.
+    expect(sc(kept).rental.next_renewal_price_cents).toBe(2200);
+    expect(await balance()).toBe(before - 1000);
+
+    const after = sc(okResult(await getRentalHandler(ctx)({ rental_id: ver.id }))).verification;
+    expect(after).toMatchObject({ kept_rental_id: sc(kept).rental.id, allow_reuse: false, allow_paid_reuse: false });
+    expect((await reuseNumberHandler(ctx)({ rental_id: ver.id })).isError).toBe(true);
+    const again = await keepNumberHandler(ctx)({ rental_id: ver.id, max_price_cents: 1000 });
+    expect(text(again)).toContain("already kept");
+    expect(await balance()).toBe(before - 1000);
+    const rows = sc(okResult(await listOrdersHandler(ctx)({ kind: "rental" }))).orders as Array<{ id: string; summary: string }>;
+    expect(rows.find((r) => r.id === sc(kept).rental.id)?.summary).toContain("Telegram (UK)");
+  }, 10_000);
+
+  it("a UK 3-day rental charges its next term when auto-renew turns on, under max_price_cents; off refunds it", async () => {
+    const balance = async () => sc(okResult(await getAccountHandler(ctx)({}))).account.balance.amount_cents as number;
+    const ren = sc(okResult(await rentNumberHandler(ctx)({ service_id: "svc_telegram_uk", kind: "rental", duration: "3d", max_price_cents: 450 }))).rental;
+    expect(ren).toMatchObject({ country: "uk", auto_renew_charges_now: true, next_term_charged_cents: null });
+    const before = await balance();
+    const over = await toggleAutoRenewHandler(ctx)({ rental_id: ren.id, auto_renew: true, max_price_cents: 400 });
+    expect(over.isError).toBe(true);
+    expect((over.content[0] as { text: string }).text).toContain("max_price_cents=450");
+    expect(await balance()).toBe(before);
+    const on = sc(okResult(await toggleAutoRenewHandler(ctx)({ rental_id: ren.id, auto_renew: true, max_price_cents: 450 }))).rental;
+    expect(on).toMatchObject({ auto_renew: true, next_term_charged_cents: 450, auto_renew_charges_now: false });
+    expect(await balance()).toBe(before - 450);
+    const off = sc(okResult(await toggleAutoRenewHandler(ctx)({ rental_id: ren.id, auto_renew: false }))).rental;
+    expect(off).toMatchObject({ auto_renew: false, next_term_charged_cents: null, auto_renew_charges_now: true });
+    expect(await balance()).toBe(before);
   });
 
   it("eSIM lifecycle", async () => {

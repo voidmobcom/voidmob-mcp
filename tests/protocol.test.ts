@@ -17,7 +17,7 @@ const text = (r: Result) => (r.content as Array<{ text?: string }>)[0]?.text ?? 
 const sc = (r: Result) => r.structuredContent as Record<string, any>;
 
 const WRITE_TOOLS = [
-  "rent_number", "cancel_rental", "reuse_number", "re_rent_rental", "toggle_auto_renew",
+  "rent_number", "keep_number", "cancel_rental", "reuse_number", "re_rent_rental", "toggle_auto_renew",
   "purchase_dedicated_number", "purchase_esim", "topup_esim",
   "purchase_proxy", "rotate_proxy_ip", "renew_proxy", "topup_proxy",
   "regenerate_proxy_password", "create_proxy_list", "update_proxy_list", "delete_proxy_list",
@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 describe("structuredContent matches outputSchema for every tool (sandbox)", () => {
-  it("drives all 28 tools over the protocol and validates each result against its declared schema", async () => {
+  it("drives all 29 tools over the protocol and validates each result against its declared schema", async () => {
     const fetchSpy = vi.fn(() => Promise.reject(new Error("network must not be touched")));
     vi.stubGlobal("fetch", fetchSpy);
     const client = await sandbox();
@@ -50,7 +50,9 @@ describe("structuredContent matches outputSchema for every tool (sandbox)", () =
 
     await call("get_account");
     await call("search_sms_services", { query: "tele" });
+    await call("search_sms_services", { country: "uk" });
     const ver = sc(await call("rent_number", { service_id: "svc_telegram", max_price_cents: 150 })).verification.id;
+    const toKeep = sc(await call("rent_number", { service_id: "svc_telegram_uk", max_price_cents: 200 })).verification.id;
     await call("get_rental", { rental_id: ver });
     await call("reuse_number", { rental_id: ver });
     await call("reuse_number", { rental_id: ver, paid: true, max_price_cents: 50 });
@@ -70,6 +72,7 @@ describe("structuredContent matches outputSchema for every tool (sandbox)", () =
     await call("search_proxies", { type: "all" });
     const prx = sc(await call("purchase_proxy", { plan_id: "plan_US5GB30D", max_price_cents: 1800 })).proxy.id;
     await new Promise((r) => setTimeout(r, READY_AFTER_MS + 100));
+    await call("keep_number", { rental_id: toKeep, max_price_cents: 1000 });
     await call("get_proxy_status", { proxy_id: prx });
     await call("topup_proxy", { proxy_id: prx, additional_gb: 2, max_price_cents: 798 });
     await call("renew_proxy", { proxy_id: prx, max_price_cents: 1800 });
@@ -142,11 +145,11 @@ describe("owner controls (sandbox behaves like live)", () => {
 
   it("toolsets: only the chosen groups plus account, deposits, orders and geo", async () => {
     const counts: Array<[string, number, string[]]> = [
-      ["sms", 12, ["get_verification_code"]],
+      ["sms", 13, ["get_verification_code"]],
       ["numbers", 9, []],
       ["esim", 9, ["buy_travel_esim"]],
       ["proxy", 16, ["setup_mobile_proxy"]],
-      ["sms,proxy", 22, ["get_verification_code", "setup_mobile_proxy"]],
+      ["sms,proxy", 23, ["get_verification_code", "setup_mobile_proxy"]],
     ];
     for (const [sets, n, prompts] of counts) {
       const client = await sandbox(parseControls({ VOIDMOB_TOOLSETS: sets }));

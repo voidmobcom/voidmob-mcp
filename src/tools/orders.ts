@@ -5,7 +5,7 @@ import { callApi, callApiPage } from "../client/call-api.js";
 import { mapApiError } from "../client/errors.js";
 import { Rental, Esim, Proxy, DedicatedNumber, Verification } from "../client/types.js";
 import { structuredOk, toolError, wrapToolErrors, type ToolResult } from "../utils/render.js";
-import { formatUsd } from "../utils/format.js";
+import { formatUsd, serviceLabel } from "../utils/format.js";
 import { READ_ONLY } from "../utils/annotations.js";
 import { outputObject } from "../utils/output.js";
 import { defineTool, type ToolContext } from "./context.js";
@@ -82,7 +82,7 @@ async function fetchKind(ctx: ToolContext, kind: OrderKind, limit: number, statu
         nextCursor: page.nextCursor,
         rows: z.array(Verification).parse(page.data).map((v) => ({
           kind, id: v.id, status: v.status, charged_price_cents: v.charged_price_cents, created_at: v.created_at, display_id: v.display_id,
-          summary: `${v.service_name} ${v.phone_number} verification`,
+          summary: `${serviceLabel(v.service_name, v.country)} ${v.phone_number} verification${v.kept_rental_id ? `, kept as ${v.kept_rental_id}` : ""}`,
         })),
       };
     }
@@ -92,7 +92,11 @@ async function fetchKind(ctx: ToolContext, kind: OrderKind, limit: number, statu
         nextCursor: page.nextCursor,
         rows: z.array(Rental).parse(page.data).map((r) => ({
           kind, id: r.id, status: r.status, charged_price_cents: r.charged_price_cents, created_at: r.created_at, display_id: r.display_id,
-          summary: `${r.service_name} ${r.phone_number} ${r.duration ?? ""}`.trim(),
+          summary: [
+            `${serviceLabel(r.service_name, r.country)} ${r.phone_number} ${r.duration ?? ""}`.trim(),
+            r.next_term_charged_cents != null ? `next term charged ${formatUsd(r.next_term_charged_cents)}` : null,
+            r.auto_renew_charges_now ? "turning auto-renew on charges the next term now" : null,
+          ].filter(Boolean).join(", "),
         })),
       };
     }

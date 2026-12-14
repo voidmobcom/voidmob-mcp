@@ -28,3 +28,8 @@ export function formatTimeRemaining(expiryMs: number): string {
 export function orderSuffix(displayId: string | null | undefined): string {
   return displayId ? ` - order #${displayId}` : "";
 }
+
+/** A service name with its number's country when that is not the US: "Telegram (UK)". */
+export function serviceLabel(name: string, country: string | null | undefined): string {
+  return country && country.toLowerCase() !== "us" ? `${name} (${country.toUpperCase()})` : name;
+}

@@ -273,3 +273,23 @@ describe("list_orders with kind (one paginated list)", () => {
     expect(text(res)).toBe("No verification orders with status code_received.");
   });
 });
+
+describe("list_orders rows for UK and kept numbers", () => {
+  it("label UK numbers, name the rental a verification was kept as, and show a term charged ahead", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/verifications?limit=100", ok([
+      verificationFixture({ id: "ver_uk", country: "uk", phone_number: "+447700900417", service_name: "Telegram", kept_rental_id: "ren_kept" }),
+      verificationFixture({ id: "ver_us", country: "us", created_at: "2026-05-17T00:00:00Z" }),
+    ], { next_cursor: null }));
+    http.expect("GET", "/v1/rentals?limit=100", ok([
+      rentalFixture({ id: "ren_kept", country: "uk", phone_number: "+447700900417", duration: "30D", auto_renew: true, next_term_charged_cents: 2200 }),
+      rentalFixture({ id: "ren_soon", country: "uk", duration: "3D", auto_renew_charges_now: true, created_at: "2026-04-01T00:00:00Z" }),
+    ], { next_cursor: null }));
+    const res = await listOrdersHandler(toolContext(http))({ kind: "sms" });
+    const rows = new Map((res.structuredContent?.orders as Array<{ id: string; summary: string }>).map((o) => [o.id, o.summary]));
+    expect(rows.get("ver_uk")).toBe("Telegram (UK) +447700900417 verification, kept as ren_kept");
+    expect(rows.get("ver_us")).toBe("Google +12085976486 verification");
+    expect(rows.get("ren_kept")).toBe("Telegram (UK) +447700900417 30D, next term charged $22.00");
+    expect(rows.get("ren_soon")).toBe("Telegram (UK) +14155550123 3D, turning auto-renew on charges the next term now");
+  });
+});

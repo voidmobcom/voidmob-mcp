@@ -7,6 +7,7 @@ import {
   reuseNumberHandler,
   reRentRentalHandler,
   toggleAutoRenewHandler,
+  keepNumberHandler,
 } from "../../src/tools/sms.js";
 import { createMockHttpClient } from "../mock-http.js";
 import { dedNumberFixture } from "../fixtures/dedicated.js";
@@ -75,7 +76,7 @@ describe("search_sms_services", () => {
     const res = await searchSmsServicesHandler(toolContext(http))({ query: "nothing" });
     expect(res.isError).toBeFalsy();
     const t = res.content[0]; if (t.type !== "text") throw new Error("text");
-    expect(t.text).toContain("No SMS services match 'nothing'");
+    expect(t.text).toContain("No US SMS services match 'nothing'");
   });
 });
 
@@ -589,5 +590,246 @@ describe("reuse_number, re_rent_rental, toggle_auto_renew", () => {
     expect(res.isError).toBe(true);
     expect((res.content[0] as { text: string }).text).toContain("prx_xxx");
     expect(http.history).toHaveLength(0);
+  });
+});
+
+describe("search_sms_services by country", () => {
+  const services = { services: [{ id: "svc_tg_uk", name: "Telegram", quoted_price_cents: 200 }] };
+
+  it("country='uk' asks the API for UK services and says the list is UK", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/services?country=uk", { status: 200, headers: new Headers(), body: { success: true, data: { country: "uk", ...services } } });
+    const res = await searchSmsServicesHandler(toolContext(http))({ country: "uk" });
+    const t = res.content[0]; if (t.type !== "text") throw new Error("text");
+    expect(t.text).toContain("1 UK SMS service(s):");
+    expect(t.text).toContain("rent_number with one of them gets a UK number");
+    expect(res.structuredContent).toMatchObject({ country: "uk", total: 1 });
+  });
+
+  it("'gb' is sent as uk, next to the query", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/services?country=uk&q=tele", { status: 200, headers: new Headers(), body: { success: true, data: { country: "uk", ...services } } });
+    const res = await searchSmsServicesHandler(toolContext(http))({ country: "gb", query: "tele" });
+    expect(res.isError).toBeFalsy();
+    expect(http.history[0].path).toBe("/v1/services?country=uk&q=tele");
+  });
+
+  it("the default and 'us' send no country, and the list is labelled US", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/services", { status: 200, headers: new Headers(), body: { success: true, data: { country: "us", ...services } } });
+    http.expect("GET", "/v1/services", { status: 200, headers: new Headers(), body: { success: true, data: { country: "us", ...services } } });
+    const handler = searchSmsServicesHandler(toolContext(http));
+    const first = await handler({});
+    const second = await handler({ country: "us" });
+    for (const res of [first, second]) {
+      const t = res.content[0]; if (t.type !== "text") throw new Error("text");
+      expect(t.text).toContain("1 US SMS service(s):");
+      expect(t.text).not.toContain("gets a");
+      expect(res.structuredContent).toMatchObject({ country: "us" });
+    }
+  });
+
+  it("an empty UK list says UK numbers are not available to this account", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/services?country=uk", { status: 200, headers: new Headers(), body: { success: true, data: { country: "uk", services: [] } } });
+    const res = await searchSmsServicesHandler(toolContext(http))({ country: "uk" });
+    expect(res.isError).toBeFalsy();
+    const t = res.content[0]; if (t.type !== "text") throw new Error("text");
+    expect(t.text).toBe("No UK SMS services are available to this account right now.");
+    expect(res.structuredContent).toEqual({ country: "uk", services: [], total: 0, truncated: false });
+  });
+});
+
+describe("keep_number", () => {
+  function keptRental(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "ren_kept", display_id: "LTR4M8Q2D", status: "active", phone_number: "+447700900417",
+      service_id: "svc_tg_uk", service_name: "Telegram", country: "uk", duration: "30D",
+      rental_type: "rental", charged_price_cents: 1000, auto_renew: false, auto_renew_charges_now: false,
+      next_renewal_price_cents: 2200, next_term_charged_cents: null, payment_due: null,
+      re_rent_available: false, re_rent_price_cents: null, re_rent_blocked_at: null,
+      created_at: "2026-12-14T11:30:00.000Z", paid_until: "2027-01-13T11:30:00.000Z", expires_at: "2027-01-13T11:30:00.000Z",
+      can_cancel: false, messages: [],
+      ...overrides,
+    };
+  }
+  const apiError = (status: number, code: string, message: string, extra: Partial<{ headers: Headers; details: Record<string, unknown> }> = {}) => ({
+    status, headers: extra.headers ?? new Headers(),
+    body: { success: false, error: { code, message, request_id: "req_keep", details: extra.details } },
+  });
+  const textOf = (res: { content: Array<{ type: string; text?: string }> }) => res.content[0].text ?? "";
+
+  it("201: POSTs the exact charge with a fresh idempotency key and returns the kept rental; the budget counts $10.00", async () => {
+    const http = createMockHttpClient();
+    http.expect("POST", "/v1/verifications/ver_abc/keep", { status: 201, headers: new Headers(), body: { success: true, data: keptRental() } });
+    const ctx = toolContext(http, { budgetCents: 5000 });
+    const res = await keepNumberHandler(ctx)({ rental_id: "ver_abc", max_price_cents: 1000 });
+    expect(res.isError).toBeFalsy();
+    expect(http.history).toHaveLength(1);
+    expect(http.history[0].body).toEqual({ accept_charge_cents: 1000 });
+    expect(http.history[0].headers["Idempotency-Key"]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.structuredContent).toMatchObject({ verification_id: "ver_abc", status: "kept", rental: { id: "ren_kept", auto_renew: false } });
+    const t = textOf(res);
+    expect(t).toContain("Kept: +447700900417 is now the 30-day rental ren_kept. Charged $10.00, not refundable.");
+    expect(t).toContain("Auto-renew is off");
+    expect(t).toContain("Country:      UK");
+    expect(t).toContain("Duration:     30D");
+    expect(ctx.guard.countedCents).toBe(1000);
+  });
+
+  it("202: charged and being set up - says not to call again and where to look; the budget counts $10.00", async () => {
+    const http = createMockHttpClient();
+    http.expect("POST", "/v1/verifications/ver_abc/keep", { status: 202, headers: new Headers(), body: { success: true, data: { status: "pending" } } });
+    const ctx = toolContext(http, { budgetCents: 5000 });
+    const res = await keepNumberHandler(ctx)({ rental_id: "ver_abc", max_price_cents: 1000 });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toEqual({ verification_id: "ver_abc", status: "pending" });
+    const t = textOf(res);
+    expect(t).toContain("Charged $10.00");
+    expect(t).toContain("Do not call keep_number again");
+    expect(t).toContain("kept_rental_id");
+    expect(t).toContain("list_orders kind='rental'");
+    expect(t).toContain("refunded to the balance automatically");
+    expect(ctx.guard.countedCents).toBe(1000);
+  });
+
+  it("409 KEEP_NOT_AVAILABLE: the API's message (nothing charged, or refunded), no retry, nothing counted", async () => {
+    for (const message of [
+      "This number can no longer be kept for 30 days. Nothing was charged.",
+      "This number could not be kept for 30 days. The charge was refunded to your balance.",
+    ]) {
+      const http = createMockHttpClient();
+      http.expect("POST", "/v1/verifications/ver_abc/keep", apiError(409, "KEEP_NOT_AVAILABLE", message));
+      const ctx = toolContext(http, { budgetCents: 5000 });
+      const res = await keepNumberHandler(ctx)({ rental_id: "ver_abc", max_price_cents: 1000 });
+      expect(res.isError).toBe(true);
+      const t = textOf(res);
+      expect(t.startsWith(message)).toBe(true);
+      expect(t).toContain("Calling again will not change that");
+      expect(t).toContain("req_keep");
+      expect(http.history).toHaveLength(1);
+      expect(ctx.guard.countedCents).toBe(0);
+    }
+  });
+
+  it("409 KEEP_IN_PROGRESS: already kept or being set up - read kept_rental_id, do not call again", async () => {
+    const http = createMockHttpClient();
+    http.expect("POST", "/v1/verifications/ver_abc/keep", apiError(409, "KEEP_IN_PROGRESS", "This number is already kept, or a keep is being set up."));
+    const ctx = toolContext(http, { budgetCents: 5000 });
+    const res = await keepNumberHandler(ctx)({ rental_id: "ver_abc", max_price_cents: 1000 });
+    expect(res.isError).toBe(true);
+    const t = textOf(res);
+    expect(t).toContain("already kept");
+    expect(t).toContain("nothing new was charged");
+    expect(t).toContain("Do not call keep_number again");
+    expect(t).toContain("kept_rental_id");
+    expect(ctx.guard.countedCents).toBe(0);
+  });
+
+  it("402 balance too low and 429 wait Retry-After: nothing charged", async () => {
+    const http = createMockHttpClient();
+    http.expect("POST", "/v1/verifications/ver_abc/keep", apiError(402, "INSUFFICIENT_BALANCE", "Insufficient balance."));
+    http.expect("POST", "/v1/verifications/ver_abc/keep", apiError(429, "RATE_LIMITED", "Too many keep attempts on this verification. Try again shortly.", { headers: new Headers({ "Retry-After": "10" }) }));
+    const ctx = toolContext(http, { budgetCents: 5000 });
+    const low = await keepNumberHandler(ctx)({ rental_id: "ver_abc", max_price_cents: 1000 });
+    expect(low.isError).toBe(true);
+    expect(textOf(low)).toContain("balance is too low");
+    expect(textOf(low)).toContain("Nothing was charged");
+    const limited = await keepNumberHandler(ctx)({ rental_id: "ver_abc", max_price_cents: 1000 });
+    expect(limited.isError).toBe(true);
+    expect(textOf(limited)).toContain("Wait 10s");
+    expect(ctx.guard.countedCents).toBe(0);
+  });
+
+  it("refused before any request: max_price_cents below $10.00, the owner's per-order limit or budget, a non-verification id", async () => {
+    const http = createMockHttpClient();
+    const low = await keepNumberHandler(toolContext(http))({ rental_id: "ver_abc", max_price_cents: 500 });
+    expect(textOf(low)).toContain("max_price_cents=1000");
+    expect(textOf(low)).toContain("nothing was charged");
+    const overOrder = await keepNumberHandler(toolContext(http, { maxOrderCents: 900 }))({ rental_id: "ver_abc", max_price_cents: 1000 });
+    expect(textOf(overOrder)).toContain("VOIDMOB_MAX_ORDER_CENTS");
+    const overBudget = await keepNumberHandler(toolContext(http, { budgetCents: 900 }))({ rental_id: "ver_abc", max_price_cents: 1000 });
+    expect(textOf(overBudget)).toContain("VOIDMOB_BUDGET_CENTS");
+    const wrongId = await keepNumberHandler(toolContext(http))({ rental_id: "ren_xyz", max_price_cents: 1000 });
+    expect(textOf(wrongId)).toContain("ver_xxx");
+    for (const res of [low, overOrder, overBudget, wrongId]) expect(res.isError).toBe(true);
+    expect(http.history).toHaveLength(0);
+  });
+});
+
+describe("UK numbers, kept numbers and charged-ahead terms in get_rental and toggle_auto_renew", () => {
+  const verification = {
+    id: "ver_abc", status: "code_received", phone_number: "+447700900417", service_id: "svc_tg_uk", service_name: "Telegram",
+    country: "uk", charged_price_cents: 200, expires_at: "2026-05-21T19:00:00Z", can_cancel: false, created_at: "2026-05-21T18:40:00Z",
+    code: "492183", code_received_at: "2026-05-21T18:42:00Z", reuse_counter: 0, allow_reuse: false, allow_paid_reuse: false,
+    paid_reuse_price_cents: 50, kept_rental_id: "ren_kept",
+  };
+  const rental = (overrides: Record<string, unknown> = {}) => ({
+    id: "ren_uk", status: "active", phone_number: "+447700900417", service_id: "svc_tg_uk", service_name: "Telegram", country: "uk",
+    duration: "3D", rental_type: "rental", charged_price_cents: 450, auto_renew: false, auto_renew_charges_now: true,
+    next_renewal_price_cents: 450, next_term_charged_cents: null, re_rent_available: false, re_rent_price_cents: null,
+    re_rent_blocked_at: null, created_at: "x", paid_until: "x", expires_at: "x", can_cancel: true, messages: [],
+    ...overrides,
+  });
+  const ok = (data: unknown) => ({ status: 200, headers: new Headers(), body: { success: true, data } });
+  const textOf = (res: { content: Array<{ type: string; text?: string }> }) => res.content[0].text ?? "";
+
+  it("a kept UK verification shows its country, the rental it became and that reuse is gone", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/verifications/ver_abc", ok({ verification }));
+    http.expect("GET", "/v1/verifications/ver_abc/messages", ok({ messages: [] }));
+    const res = await getRentalHandler(toolContext(http))({ rental_id: "ver_abc" });
+    const t = textOf(res);
+    expect(t).toContain("Country:      UK");
+    expect(t).toContain("Kept:         this number is now the 30-day rental ren_kept");
+    expect(t).toContain("can no longer be reused as a verification");
+    expect(res.structuredContent?.verification).toMatchObject({ country: "uk", kept_rental_id: "ren_kept", allow_reuse: false, allow_paid_reuse: false });
+  });
+
+  it("a UK rental shows when turning auto-renew on charges now, and a term charged ahead", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/rentals/ren_uk", ok(rental()));
+    http.expect("GET", "/v1/rentals/ren_uk", ok(rental({ auto_renew: true, auto_renew_charges_now: false, next_term_charged_cents: 450 })));
+    const handler = getRentalHandler(toolContext(http));
+    const off = textOf(await handler({ rental_id: "ren_uk" }));
+    expect(off).toContain("Turning on:   charges the next term at once ($4.50)");
+    expect(off).toContain("max_price_cents=450");
+    expect(off).not.toContain("Next term:");
+    const on = textOf(await handler({ rental_id: "ren_uk" }));
+    expect(on).toContain("Next term:    $4.50 already charged ahead of the renewal");
+    expect(on).not.toContain("Turning on:");
+  });
+
+  it("toggle_auto_renew passes max_price_cents on a rental turn-on and reports a term charged ahead", async () => {
+    const http = createMockHttpClient();
+    http.expect("POST", "/v1/rentals/ren_uk/auto_renew", ok(rental({ auto_renew: true, auto_renew_charges_now: false, next_term_charged_cents: 450 })));
+    const res = await toggleAutoRenewHandler(toolContext(http))({ rental_id: "ren_uk", auto_renew: true, max_price_cents: 450 });
+    expect(res.isError).toBeFalsy();
+    expect(http.history[0].body).toEqual({ enabled: true, max_price_cents: 450 });
+    expect(textOf(res)).toBe("Auto-renew on ren_uk is now on. The next term is paid ahead: $4.50 charged.");
+    expect(res.structuredContent?.rental).toMatchObject({ next_term_charged_cents: 450, auto_renew_charges_now: false });
+  });
+
+  it("max_price_cents is not sent when turning off, nor to a dedicated number", async () => {
+    const http = createMockHttpClient();
+    http.expect("POST", "/v1/rentals/ren_uk/auto_renew", ok(rental()));
+    http.expect("POST", "/v1/dedicated/numbers/ded_abc123/auto_renew", ok(dedNumberFixture({ auto_renew: true })));
+    await toggleAutoRenewHandler(toolContext(http))({ rental_id: "ren_uk", auto_renew: false, max_price_cents: 450 });
+    await toggleAutoRenewHandler(toolContext(http))({ rental_id: "ded_abc123", auto_renew: true, max_price_cents: 450 });
+    expect(http.history.map((h) => h.body)).toEqual([{ enabled: false }, { enabled: true }]);
+  });
+
+  it("PRICE_OVER_CAP on a turn-on: the charge it would take, nothing charged, auto-renew stays off", async () => {
+    const http = createMockHttpClient();
+    http.expect("POST", "/v1/rentals/ren_uk/auto_renew", {
+      status: 409, headers: new Headers(),
+      body: { success: false, error: { code: "PRICE_OVER_CAP", message: "...", request_id: "req_cap", details: { max_price_cents: 400, available_price_cents: 450 } } },
+    });
+    const res = await toggleAutoRenewHandler(toolContext(http))({ rental_id: "ren_uk", auto_renew: true, max_price_cents: 400 });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toBe(
+      "Turning auto-renew on now charges the next term at once, and that charge is $4.50, above your max_price_cents of 400 ($4.00). " +
+      "Nothing was charged and auto-renew stays off. Show the user that price; only if they approve, call toggle_auto_renew again with max_price_cents=450 (request_id: req_cap)",
+    );
   });
 });

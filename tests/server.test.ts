@@ -23,10 +23,10 @@ const modes: Array<[string, () => McpServer]> = [
 afterEach(() => vi.restoreAllMocks());
 
 describe.each(modes)("%s server over MCP", (_mode, build) => {
-  it("lists 28 tools, each with a title, an output schema and explicit annotation booleans", async () => {
+  it("lists 29 tools, each with a title, an output schema and explicit annotation booleans", async () => {
     const client = await connect(build());
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(28);
+    expect(tools).toHaveLength(29);
     for (const tool of tools) {
       expect(tool.title, tool.name).toBeTruthy();
       for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const) {
@@ -71,16 +71,16 @@ describe("spending tools are flagged for confirmation", () => {
     const client = await connect(buildSandboxServer());
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((t) => [t.name, t.annotations]));
-    for (const name of ["rent_number", "purchase_esim", "purchase_proxy", "purchase_dedicated_number", "renew_proxy", "topup_proxy", "topup_esim", "re_rent_rental", "reuse_number"]) {
+    for (const name of ["rent_number", "keep_number", "purchase_esim", "purchase_proxy", "purchase_dedicated_number", "renew_proxy", "topup_proxy", "topup_esim", "re_rent_rental", "reuse_number"]) {
       expect(byName.get(name)).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
     }
     // Every money-moving tool takes the caller's price commitment; the ones
     // that always spend require it.
     const schemas = new Map(tools.map((t) => [t.name, t.inputSchema]));
-    for (const name of ["rent_number", "purchase_esim", "purchase_proxy", "purchase_dedicated_number", "renew_proxy", "topup_proxy", "re_rent_rental"]) {
+    for (const name of ["rent_number", "keep_number", "purchase_esim", "purchase_proxy", "purchase_dedicated_number", "renew_proxy", "topup_proxy", "re_rent_rental"]) {
       expect(schemas.get(name)?.required, name).toContain("max_price_cents");
     }
-    for (const name of ["reuse_number", "topup_esim"]) {
+    for (const name of ["reuse_number", "topup_esim", "toggle_auto_renew"]) {
       expect(Object.keys(schemas.get(name)?.properties ?? {}), name).toContain("max_price_cents");
     }
     for (const name of ["get_account", "search_sms_services", "get_rental", "list_orders", "search_esim_plans", "get_esim_status", "search_proxies", "get_proxy_status", "get_geo", "search_dedicated_countries", "get_deposit"]) {
