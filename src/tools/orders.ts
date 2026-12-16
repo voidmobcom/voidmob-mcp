@@ -3,15 +3,16 @@ import { z } from "zod";
 import { HttpError, NetworkError } from "../client/http.js";
 import { callApi, callApiPage } from "../client/call-api.js";
 import { mapApiError } from "../client/errors.js";
-import { Rental, Esim, Proxy, DedicatedNumber, Verification } from "../client/types.js";
+import { Rental, Esim, Proxy, DedicatedNumber, Verification, PremiumEsim } from "../client/types.js";
 import { structuredOk, toolError, wrapToolErrors, type ToolResult } from "../utils/render.js";
 import { formatUsd, serviceLabel } from "../utils/format.js";
 import { READ_ONLY } from "../utils/annotations.js";
 import { outputObject } from "../utils/output.js";
 import { defineTool, type ToolContext } from "./context.js";
+import { premiumOrderSummary } from "./esim.js";
 
 /** One paginated v1 list per kind. */
-export const ORDER_KINDS = ["verification", "rental", "dedicated", "esim", "proxy"] as const;
+export const ORDER_KINDS = ["verification", "rental", "dedicated", "esim", "premium_esim", "proxy"] as const;
 export type OrderKind = (typeof ORDER_KINDS)[number];
 
 /** Status filters each list accepts (v1 query `status`). */
@@ -20,16 +21,18 @@ export const KIND_STATUSES: Record<OrderKind, readonly string[]> = {
   rental: ["active", "expired", "cancelled"],
   dedicated: ["active", "expired"],
   esim: ["processing", "completed", "cancelled", "refunded", "expired"],
+  premium_esim: ["setting_up", "active", "ended", "closed"],
   proxy: ["provisioning", "active", "expired", "exhausted", "refunded"],
 };
 
-// Only verifications are listed newest first; the other lists page in a
-// stable id order that is not by date.
+// Verifications and Premium eSIMs are listed newest first; the other lists
+// page in a stable id order that is not by date.
 const ORDERING: Record<OrderKind, string> = {
   verification: "newest first",
   rental: "not in date order",
   dedicated: "not in date order",
   esim: "not in date order",
+  premium_esim: "newest first",
   proxy: "not in date order",
 };
 
@@ -37,7 +40,8 @@ const OrderRow = z.object({
   kind: z.enum(ORDER_KINDS),
   id: z.string(),
   status: z.string(),
-  charged_price_cents: z.number().int(),
+  // Null where the list does not say what was charged (Premium eSIMs).
+  charged_price_cents: z.number().int().nullable(),
   created_at: z.string(),
   display_id: z.string().nullable().optional(),
   summary: z.string(),
@@ -120,6 +124,17 @@ async function fetchKind(ctx: ToolContext, kind: OrderKind, limit: number, statu
         })),
       };
     }
+    case "premium_esim": {
+      // This list takes no status filter: a status applies to each page here.
+      const data = await callApi<{ premium_esims: unknown[]; next_cursor?: string | null }>(ctx.http, "GET", `/v1/premium_esims?${query(limit, undefined, cursor)}`);
+      return {
+        nextCursor: data.next_cursor ?? null,
+        rows: z.array(PremiumEsim).parse(data.premium_esims).filter((e) => !status || e.status === status).map((e) => ({
+          kind, id: e.id, status: e.status, charged_price_cents: null, created_at: e.created_at, display_id: e.display_id,
+          summary: premiumOrderSummary(e),
+        })),
+      };
+    }
     case "proxy": {
       const data = await callApi<{ proxies: unknown[]; next_cursor?: string | null }>(ctx.http, "GET", `/v1/proxies?${qs}`);
       return {
@@ -137,7 +152,7 @@ async function fetchKind(ctx: ToolContext, kind: OrderKind, limit: number, statu
 
 function rowLine(r: OrderRow): string {
   // 12 = "verification".length, the longest kind
-  return `  [${r.kind.toUpperCase().padEnd(12)}] ${r.id.padEnd(24)} ${r.status.padEnd(16)} ${formatUsd(r.charged_price_cents).padStart(8)} ${r.created_at.slice(0, 16)}  ${r.summary}${r.display_id ? `  #${r.display_id}` : ""}`;
+  return `  [${r.kind.toUpperCase().padEnd(12)}] ${r.id.padEnd(24)} ${r.status.padEnd(16)} ${(r.charged_price_cents === null ? "-" : formatUsd(r.charged_price_cents)).padStart(8)} ${r.created_at.slice(0, 16)}  ${r.summary}${r.display_id ? `  #${r.display_id}` : ""}`;
 }
 
 const newestFirst = (a: OrderRow, b: OrderRow) => b.created_at.localeCompare(a.created_at);
@@ -162,15 +177,15 @@ export const listOrdersHandler = (ctx: ToolContext) =>
       const page = await fetchKind(ctx, single, args.limit ?? 20, args.status, args.cursor);
       const rows = [...page.rows].sort(newestFirst);
       const filter = args.status ? ` with status ${args.status}` : "";
+      const more = `More: call list_orders with kind='${single}'${args.status ? `, status='${args.status}'` : ""} and cursor='${page.nextCursor}'.`;
+      // A status filtered on this side can leave a page empty with more pages after it.
       const text = rows.length === 0
-        ? `No ${single} orders${filter}${args.cursor ? " on this page" : ""}.`
+        ? [`No ${single} orders${filter}${args.cursor || page.nextCursor ? " on this page" : ""}.`, ...(page.nextCursor ? [more] : [])].join(" ")
         : [
             `${rows.length} ${single} order(s)${filter} on this page (${ORDERING[single]} across pages; sorted by date within the page):`,
             ``,
             ...rows.map(rowLine),
-            ...(page.nextCursor
-              ? [``, `More: call list_orders with kind='${single}'${args.status ? `, status='${args.status}'` : ""} and cursor='${page.nextCursor}'.`]
-              : [``, `This is the last page.`]),
+            ...(page.nextCursor ? [``, more] : [``, `This is the last page.`]),
           ].join("\n");
       return structuredOk(text, { orders: rows, next_cursor: page.nextCursor });
     }
@@ -223,17 +238,18 @@ export function registerOrdersTools(server: McpServer, ctx: ToolContext) {
     level: "view",
     title: "List orders",
     description:
-      "List your orders: SMS verifications (ver_...), long-term rentals (ren_...), dedicated numbers (ded_...), eSIMs (esim_...) and proxies (prx_...), with status and price. " +
-      "Without kind: the newest orders of every list. With kind: one page of that list, optionally filtered by status, with a cursor for the next page " +
-      "(only verifications are paged newest first). Use it to find an order whose purchase result was lost before buying again (e.g. kind='verification', status='waiting_for_code'), " +
-      "then the matching get tool for details. Number rows end with the dashboard's order number (#...), so an order the user names by that number can be matched to its id. " +
+      "List your orders: SMS verifications (ver_...), rentals (ren_...), dedicated numbers (ded_...), eSIMs (esim_...), Premium eSIMs (pes_...) and proxies (prx_...), with status and price. " +
+      "Without kind: the newest of every list. With kind: one page, optionally filtered by status, with a cursor (verifications and Premium eSIMs newest first). " +
+      "Use it to find an order whose purchase result was lost before buying again (e.g. kind='verification', status='waiting_for_code'), then the matching get tool. " +
+      "Number rows end with the dashboard's order number (#...), to match an order the user names by it. " +
       `Statuses - verification: ${KIND_STATUSES.verification.join("/")}; rental: ${KIND_STATUSES.rental.join("/")}; dedicated: ${KIND_STATUSES.dedicated.join("/")}; ` +
-      `esim: ${KIND_STATUSES.esim.join("/")}; proxy: ${KIND_STATUSES.proxy.join("/")}.`,
+      `esim: ${KIND_STATUSES.esim.join("/")}; premium_esim: ${KIND_STATUSES.premium_esim.join("/")}; proxy: ${KIND_STATUSES.proxy.join("/")}. ` +
+      "A status filter on premium_esim applies per page, so a page can be empty with a next cursor: keep paging.",
     inputSchema: {
       kind: z.enum([...ORDER_KINDS, "sms"]).optional().describe("One list to page through ('sms' = the first page of verifications and rentals)"),
-      status: z.string().max(40).optional().describe("With kind: only orders in this status (see the description for each kind's statuses)"),
-      cursor: z.string().max(200).optional().describe("With kind: next_cursor from the previous page of the same list"),
-      limit: z.number().int().min(1).max(100).optional().describe("With kind: page size (default 20). Without kind: newest orders shown per kind (default 5)"),
+      status: z.string().max(40).optional().describe("With kind: only this status (listed per kind above)"),
+      cursor: z.string().max(200).optional().describe("With kind: next_cursor from the previous page"),
+      limit: z.number().int().min(1).max(100).optional().describe("With kind: page size (default 20); without: rows per kind (default 5)"),
     },
     outputSchema: ListOrdersOutput,
     annotations: READ_ONLY,

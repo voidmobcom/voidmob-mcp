@@ -2,8 +2,10 @@
 // make needs (view: reads; manage: changes that do not spend; buy: charges),
 // and a server registers only the tools its level allows: the lower of the
 // API key's or app connection's permission (from /v1/me) and the local
-// controls. The table below is the 2.0.0 public surface: after 2.0.0 tools are
-// only added, never renamed or removed.
+// controls. The table below is the public surface. After 2.0.0 tools are only
+// added, except in 2.4.0: manage_proxy_list replaced create_proxy_list,
+// update_proxy_list and delete_proxy_list, and get_geo moved from the
+// always-on tools into the proxy toolset.
 import { describe, it, expect } from "vitest";
 import { createSandboxHttpClient } from "../src/sandbox/mock-http.js";
 import { buildSandboxServer } from "../src/modes/sandbox.js";
@@ -29,17 +31,18 @@ const LEVELS: Record<string, PermissionLevel> = {
   toggle_auto_renew: "manage",
   rotate_proxy_ip: "manage",
   regenerate_proxy_password: "manage",
-  create_proxy_list: "manage",
-  update_proxy_list: "manage",
-  delete_proxy_list: "manage",
+  manage_proxy_list: "manage",
   reuse_number: "manage",
   create_deposit: "manage",
+  get_premium_install_code: "manage",
   rent_number: "buy",
   keep_number: "buy",
   re_rent_rental: "buy",
   purchase_dedicated_number: "buy",
   purchase_esim: "buy",
   topup_esim: "buy",
+  purchase_premium_esim: "buy",
+  renew_premium_esim: "buy",
   purchase_proxy: "buy",
   renew_proxy: "buy",
   topup_proxy: "buy",
@@ -55,11 +58,11 @@ const expected = (level: PermissionLevel) =>
   Object.keys(LEVELS).filter((name) => levelAllows(level, LEVELS[name])).sort();
 
 describe("permission levels", () => {
-  it("the table covers exactly the tools the server registers: 29, 11 view, 9 manage, 9 buy", async () => {
+  it("the table covers exactly the tools the server registers: 30, 11 view, 8 manage, 11 buy", async () => {
     expect(Object.keys(LEVELS).sort()).toEqual(await toolNames(buildSandboxServer()));
-    expect(Object.keys(LEVELS)).toHaveLength(29);
+    expect(Object.keys(LEVELS)).toHaveLength(30);
     expect(expected("view")).toHaveLength(11);
-    expect(expected("manage")).toHaveLength(20);
+    expect(expected("manage")).toHaveLength(19);
   });
 
   it.each(["view", "manage", "buy"] as const)("a %s key gets exactly the tools at or below its level", async (level) => {
@@ -79,7 +82,9 @@ describe("permission levels", () => {
 
   it("VOIDMOB_TOOLSETS still narrows a key's level", async () => {
     const names = await namesFor("manage", { toolsets: new Set(["esim"] as const) });
-    expect(names).toEqual(["create_deposit", "get_account", "get_deposit", "get_esim_status", "get_geo", "list_orders", "search_esim_plans"]);
+    // toggle_auto_renew is in the esim group too: it turns a Premium eSIM's auto-renew off at Manage.
+    // get_geo comes only with the proxy toolset.
+    expect(names).toEqual(["create_deposit", "get_account", "get_deposit", "get_esim_status", "get_premium_install_code", "list_orders", "search_esim_plans", "toggle_auto_renew"]);
   });
 
   it("guided buying prompts appear only at Buy", async () => {

@@ -194,6 +194,32 @@ describe("createHttpClient", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("an error from the retry of a write whose first attempt got no answer is marked afterUncertain", async () => {
+    vi.useFakeTimers();
+    fetchMock
+      .mockRejectedValueOnce(new TypeError("socket hang up"))
+      .mockResolvedValueOnce(envelopeErr(429, "RATE_LIMITED", { "Retry-After": "40" }));
+    const p = client().request("POST", "/v1/premium_esims", { body: {}, idempotencyKey: "key-7" });
+    const assertion = expect(p).rejects.toMatchObject({ code: "RATE_LIMITED", meta: { method: "POST", afterUncertain: true, retryAfterSeconds: 40 } });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a write refused on its only attempt, and a GET refused after a network error, are not marked afterUncertain", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValueOnce(envelopeErr(429, "RATE_LIMITED"));
+    const write = await client().request("POST", "/v1/premium_esims", { body: {}, idempotencyKey: "key-8" }).catch((e) => e);
+    expect(write).toBeInstanceOf(HttpError);
+    expect(write.meta.afterUncertain).toBeUndefined();
+    fetchMock.mockRejectedValueOnce(new TypeError("reset")).mockResolvedValueOnce(envelopeErr(404, "ESIM_NOT_FOUND"));
+    const p = client().request("GET", "/v1/premium_esims/pes_1").catch((e) => e);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const read = await p;
+    expect(read).toMatchObject({ code: "ESIM_NOT_FOUND" });
+    expect(read.meta.afterUncertain).toBeUndefined();
+  });
+
   it("the timeout also covers the body read: a stalled body aborts, then the same-key retry gets the stored response", async () => {
     vi.useFakeTimers();
     const stalledBody = (_url: string, init: RequestInit) =>

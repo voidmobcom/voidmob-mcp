@@ -322,7 +322,7 @@ describe.each<Era>(["legacy", "modern"])("MCP over HTTP (%s era)", (era) => {
     stubUpstream({ me: { kind: "oauth", permission: "manage" } });
     const { app } = makeApp();
     const client = await connectClient(app, era, "/mcp", await accessToken({ perm: "buy" }));
-    expect(await toolCount(client)).toBe(20);
+    expect(await toolCount(client)).toBe(19);
     expect(client.getInstructions()).toContain("/account/connected-apps");
     await client.close();
   });

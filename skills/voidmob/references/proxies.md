@@ -91,6 +91,7 @@ curl -sS -m 30 -X POST "$API/proxies/prx_8f6a1b2c/lists" -H "$H" -H "Content-Typ
 - `201` returns `data.list`: `id` (`list_...`), `credentials` (`host`, `port`, `username`, `password`) and `entries` (`login:pass@host:port`). Usable within a few minutes of creation.
 - The same host, port and login work with `http://` and `socks5://`.
 - Up to 100 lists per package. `GET`, `PATCH`, `DELETE /proxies/{id}/lists/{lid}`; `POST /proxies/{id}/lists/{lid}/regenerate_password`. All writes need `Idempotency-Key`.
+- MCP: `manage_proxy_list` with `action` `create`, `update` or `delete` (`list_id` for update and delete; `network`, the IP whitelist, only on create; a field the action does not take is refused with nothing changed). `get_geo` lists the region, city and carrier names.
 
 ## Using the credentials
 

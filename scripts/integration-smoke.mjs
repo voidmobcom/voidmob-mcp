@@ -31,8 +31,7 @@ import {
   searchProxiesHandler,
   purchaseProxyHandler,
   getProxyStatusHandler,
-  createProxyListHandler,
-  deleteProxyListHandler,
+  manageProxyListHandler,
 } from "../dist/tools/proxy.js";
 import { getGeoHandler } from "../dist/tools/geo.js";
 import { listOrdersHandler } from "../dist/tools/orders.js";
@@ -156,8 +155,9 @@ async function purchases() {
       }
       await check(`get_proxy_status(${proxyId})`, () => getProxyStatusHandler(ctx)({ proxy_id: proxyId }));
       if (active) {
-        const created = await check(`create_proxy_list(${proxyId})`, () =>
-          createProxyListHandler(ctx)({
+        const created = await check(`manage_proxy_list create(${proxyId})`, () =>
+          manageProxyListHandler(ctx)({
+            action: "create",
             proxy_id: proxyId,
             name: "smoke-test",
             country: "US",
@@ -167,8 +167,8 @@ async function purchases() {
         await check(`get_proxy_status(${proxyId}) lists`, () => getProxyStatusHandler(ctx)({ proxy_id: proxyId }));
         const listId = created?.structuredContent?.list?.id;
         if (listId) {
-          await check(`delete_proxy_list(${proxyId}, ${listId})`, () =>
-            deleteProxyListHandler(ctx)({ proxy_id: proxyId, list_id: listId }),
+          await check(`manage_proxy_list delete(${proxyId}, ${listId})`, () =>
+            manageProxyListHandler(ctx)({ action: "delete", proxy_id: proxyId, list_id: listId }),
           );
         }
       } else {

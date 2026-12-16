@@ -156,40 +156,49 @@ describe("contract: every request the tools make", () => {
     await call("topup_esim", { esim_id: esim });
     await call("topup_esim", { esim_id: esim, topup_product_id: "prod_topup_5gb", max_price_cents: 1400 });
     await call("get_esim_status", { esim_id: esim, include_qr: true });
+    await call("search_esim_plans", { premium: true });
+    const pes = (await call("purchase_premium_esim", { plan_type: "data", months: 1, number_country: "gb", max_price_cents: 14900, auto_renew: true })).premium_esim.id;
     await call("search_proxies", { type: "dedicated", country: "US", min_data_gb: 0, available_only: true, cursor: "x" });
     await call("purchase_proxy", { plan_id: "plan_US5GB30D", max_price_cents: 100 }); // PRICE_MISMATCH -> plan lookup
     const prx = (await call("purchase_proxy", { plan_id: "plan_US5GB30D", max_price_cents: 1800 })).proxy.id;
     await new Promise((r) => setTimeout(r, READY_AFTER_MS + 100));
     await call("keep_number", { rental_id: toKeep, max_price_cents: 1000 });
+    await call("get_esim_status", { esim_id: pes });
+    await call("get_premium_install_code", { esim_id: pes });
+    await call("get_esim_status", { esim_id: pes, include_numbers: true, include_qr: true });
+    await call("renew_premium_esim", { esim_id: pes, months: 1, max_price_cents: 14900 });
+    await call("toggle_auto_renew", { rental_id: pes, auto_renew: false });
+    await call("toggle_auto_renew", { rental_id: pes, auto_renew: true, max_price_cents: 14900 });
     await call("get_proxy_status", { proxy_id: prx });
     await call("topup_proxy", { proxy_id: prx, additional_gb: 1, max_price_cents: 1 }); // PRICE_MISMATCH -> proxy lookup
     await call("topup_proxy", { proxy_id: prx, additional_gb: 1, max_price_cents: 400 });
     await call("renew_proxy", { proxy_id: prx, max_price_cents: 1 }); // PRICE_MISMATCH -> proxy lookup
     await call("renew_proxy", { proxy_id: prx, max_price_cents: 1800 });
     await call("regenerate_proxy_password", { proxy_id: prx });
-    const list = (await call("create_proxy_list", {
-      proxy_id: prx, name: "a", country: "US", region: "California", city: "Los Angeles", isp: "Carrier A", zip: "90001",
+    const list = (await call("manage_proxy_list", {
+      action: "create", proxy_id: prx, name: "a", country: "US", region: "California", city: "Los Angeles", isp: "Carrier A", zip: "90001",
       rotation_period_seconds: 60, rotation_mode: "delayed_5s", format: "socks5_url",
     })).list.id;
-    await call("create_proxy_list", { proxy_id: prx, name: "b", countries: ["US", "CA"], network: "203.0.113.7" });
-    await call("update_proxy_list", {
-      proxy_id: prx, list_id: list, name: "a2", country: "DE", region: "Berlin", city: "Berlin", isp: "x", zip: "10115",
+    await call("manage_proxy_list", { action: "create", proxy_id: prx, name: "b", countries: ["US", "CA"], network: "203.0.113.7" });
+    await call("manage_proxy_list", {
+      action: "update", proxy_id: prx, list_id: list, name: "a2", country: "DE", region: "Berlin", city: "Berlin", isp: "x", zip: "10115",
       rotation_period_seconds: -1, rotation_mode: "instant", format: "login_pass_host_port_at",
     });
-    await call("update_proxy_list", { proxy_id: prx, list_id: list, countries: ["DE", "FR"] });
+    await call("manage_proxy_list", { action: "update", proxy_id: prx, list_id: list, countries: ["DE", "FR"] });
     await call("regenerate_proxy_password", { proxy_id: prx, list_id: list });
     await call("get_proxy_status", { proxy_id: prx });
-    await call("delete_proxy_list", { proxy_id: prx, list_id: list });
+    await call("manage_proxy_list", { action: "delete", proxy_id: prx, list_id: list });
     const dedPrx = (await call("purchase_proxy", { plan_id: "plan_DEDUSNY30D", max_price_cents: 6900 })).proxy.id;
     await call("toggle_auto_renew", { rental_id: dedPrx, auto_renew: true });
     await call("rotate_proxy_ip", { proxy_id: dedPrx });
     await call("get_geo", {});
     await call("get_geo", { country: "US", region: "California", city: "Los Angeles" });
     await call("list_orders");
-    for (const kind of ["verification", "rental", "dedicated", "esim", "proxy"]) {
+    for (const kind of ["verification", "rental", "dedicated", "esim", "premium_esim", "proxy"]) {
       await call("list_orders", { kind, limit: 2, cursor: "x" });
     }
     await call("list_orders", { kind: "verification", status: "cancelled" });
+    await call("list_orders", { kind: "premium_esim", status: "active" });
     await call("get_deposit");
     const dep = (await call("create_deposit", { coin: "ltc", amount_cents: 1000 })).deposit.id;
     await call("get_deposit", { deposit_id: dep });
@@ -218,8 +227,13 @@ describe("contract: every request the tools make", () => {
     // The drive reached every endpoint the tools use (a guard against a
     // silently shrinking drive).
     const endpoints = new Set(seen.map((r) => `${r.method} ${findOperation(r.method, r.path.split("?")[0])?.template}`));
-    expect(endpoints.size).toBeGreaterThanOrEqual(43);
-    for (const re of [/^POST \/verifications\/\{[^}]+\}\/keep$/, /^POST \/deposits$/, /^GET \/deposits$/, /^GET \/deposits\/\{[^}]+\}$/, /^GET \/deposit_coins$/]) {
+    expect(endpoints.size).toBeGreaterThanOrEqual(58);
+    for (const re of [
+      /^POST \/verifications\/\{[^}]+\}\/keep$/, /^POST \/deposits$/, /^GET \/deposits$/, /^GET \/deposits\/\{[^}]+\}$/, /^GET \/deposit_coins$/,
+      /^GET \/premium_esim_plans$/, /^GET \/premium_esims$/, /^POST \/premium_esims$/, /^GET \/premium_esims\/\{[^}]+\}$/,
+      /^POST \/premium_esims\/\{[^}]+\}\/renew$/, /^POST \/premium_esims\/\{[^}]+\}\/auto_renew$/,
+      /^POST \/premium_esims\/\{[^}]+\}\/install_code$/, /^GET \/premium_esims\/\{[^}]+\}\/numbers$/,
+    ]) {
       expect([...endpoints].some((e) => re.test(e)), String(re)).toBe(true);
     }
   }, 15_000);

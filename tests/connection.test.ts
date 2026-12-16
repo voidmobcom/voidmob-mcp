@@ -131,8 +131,7 @@ describe("instructions follow the key's settings", () => {
   it("deposits at Manage and above: create_deposit spends nothing, ask the coin and amount, one open deposit, offered never created unasked", async () => {
     for (const permission of ["manage", "buy"] as const) {
       const text = await instructionsFor(conn({ permission }));
-      expect(text, permission).toContain("create_deposit gives a crypto address to pay and spends nothing: no purchase approval.");
-      expect(text, permission).toContain("Ask the coin and amount unless given; reuse an open deposit (get_deposit) rather than create another.");
+      expect(text, permission).toContain("create_deposit spends nothing: ask the coin and amount unless given, and reuse an open deposit (get_deposit).");
       expect(text, permission).toContain("On a low balance, offer a deposit or https://dashboard.voidmob.com/wallet, never create one unasked (auto-mode too).");
     }
     // The same rules in auto-mode.
@@ -171,13 +170,32 @@ describe("instructions follow the key's settings", () => {
     expect(await instructionsFor(null, { autonomous: true })).not.toContain("Auto-mode is on");
   });
 
-  it("states both key limits, naming an app connection and its settings page", async () => {
+  it("states both key limits, naming an app connection; a refusal names the settings page", async () => {
     const text = await instructionsFor(conn({ kind: "oauth", maxOrderCents: 2500, dailyLimitCents: 5000 }));
     expect(text).toContain(
       "This app connection has spending limits: at most $25.00 per order and $50.00 per rolling 24 hours; " +
-      "a purchase over a limit is refused with nothing charged",
+      "a purchase over a limit is refused with nothing charged (get_account shows what is left).",
     );
-    expect(text).toContain("https://dashboard.voidmob.com/account/connected-apps");
+  });
+
+  it("key limits and the server's own limits share one sentence", async () => {
+    const text = await instructionsFor(conn({ maxOrderCents: 2500, dailyLimitCents: 5000 }), { budgetCents: 3000 });
+    expect(text).toContain(
+      "This API key has spending limits: at most $25.00 per order and $50.00 per rolling 24 hours, and this server has its own too (get_account); " +
+      "a purchase over a limit is refused with nothing charged.",
+    );
+    expect(text).not.toContain("This server has its own spend limits");
+    expect(await instructionsFor(conn(), { budgetCents: 3000 })).toContain("This server has its own spend limits (get_account); a refusal from them charges nothing.");
+  });
+
+  it("quote-first and auto-mode lines only at Buy, the only level that spends", async () => {
+    for (const permission of ["view", "manage"] as const) {
+      const text = await instructionsFor(conn({ permission, autoMode: true, dailyLimitCents: 5000 }));
+      expect(text, permission).not.toContain("Quote first");
+      expect(text, permission).not.toContain("Auto-mode");
+    }
+    const auto = await instructionsFor(conn({ autoMode: true, dailyLimitCents: 5000 }));
+    expect(auto).toContain("except a Premium eSIM purchase or renewal");
   });
 
   it("below Buy: names the level, what it cannot do and where the owner changes it; no auto-mode or limit lines", async () => {
@@ -222,7 +240,7 @@ describe("stdio startup", () => {
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const build = await prepareServer({ VOIDMOB_API_KEY: freshKey(), VOIDMOB_AUTONOMOUS: "1" });
     const client = await connect(build());
-    expect((await client.listTools()).tools).toHaveLength(29);
+    expect((await client.listTools()).tools).toHaveLength(30);
     expect(client.getInstructions()).not.toContain("Auto-mode is on");
     const lines = stderr.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("permission and limits"));
     expect(lines).toHaveLength(1);

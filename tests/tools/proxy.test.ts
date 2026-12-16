@@ -7,9 +7,8 @@ import {
   renewProxyHandler,
   topupProxyHandler,
   regenerateProxyPasswordHandler,
-  createProxyListHandler,
-  deleteProxyListHandler,
-  updateProxyListHandler,
+  manageProxyListHandler,
+  type ManageProxyListArgs,
 } from "../../src/tools/proxy.js";
 import { toggleAutoRenewHandler } from "../../src/tools/sms.js";
 import { createMockHttpClient } from "../mock-http.js";
@@ -666,13 +665,13 @@ describe("get_proxy_status - lists", () => {
     expect(lists[0]).toMatchObject({ id: "lst_1", credentials: { username: "u", password: "p" } });
   });
 
-  it("no lists yet: says so and points at create_proxy_list", async () => {
+  it("no lists yet: says so and points at manage_proxy_list", async () => {
     const http = createMockHttpClient();
     http.expect("GET", "/v1/proxies/prx_abc", { status: 200, headers: new Headers(), body: { success: true, data: { proxy: proxyResp("prx_abc", { lists: [] }) } } });
     http.expect("GET", "/v1/proxies/prx_abc/usage", usageOk);
     const res = await getProxyStatusHandler(toolContext(http))({ proxy_id: "prx_abc" });
     expect(res.isError).toBeFalsy();
-    expect(textOf(res)).toContain("Lists:         none yet (create_proxy_list adds one)");
+    expect(textOf(res)).toContain("Lists:         none yet (manage_proxy_list action=create adds one)");
     expect((res.structuredContent?.proxy as { lists: unknown[] }).lists).toEqual([]);
   });
 
@@ -692,9 +691,9 @@ describe("get_proxy_status - lists", () => {
   });
 });
 
-// ── create_proxy_list ───────────────────────────────────────────────────────
+// ── manage_proxy_list ───────────────────────────────────────────────────────
 
-describe("create_proxy_list", () => {
+describe("manage_proxy_list create", () => {
   function listFixture(id: string, overrides: Record<string, unknown> = {}) {
     return {
       id, proxy_id: "prx_abc", name: "Test",
@@ -713,7 +712,8 @@ describe("create_proxy_list", () => {
       status: 201, headers: new Headers(),
       body: { success: true, data: { list: listFixture("lst_new", { country: "us" }) } },
     });
-    const res = await createProxyListHandler(toolContext(http))({
+    const res = await manageProxyListHandler(toolContext(http))({
+      action: "create",
       proxy_id: "prx_abc",
       name: "Test",
       country: "us",
@@ -727,18 +727,20 @@ describe("create_proxy_list", () => {
     expect(t.text).toContain("u:p@proxy.voidmob.com:10000");
     expect(t.text).toContain("HTTP URL:   http://u:p@proxy.voidmob.com:10000");
     expect(t.text).toContain("SOCKS5 URL: socks5://u:p@proxy.voidmob.com:10000");
+    expect(res.structuredContent).toMatchObject({ action: "create", list: { id: "lst_new" } });
   });
 
   it("neither country nor countries → toolError (no HTTP call)", async () => {
     const http = createMockHttpClient();
-    const res = await createProxyListHandler(toolContext(http))({ proxy_id: "prx_abc", name: "Test" });
+    const res = await manageProxyListHandler(toolContext(http))({ action: "create", proxy_id: "prx_abc", name: "Test" });
     expect(res.isError).toBe(true);
     expect(http.history).toHaveLength(0);
   });
 
   it("country AND countries together → toolError (no HTTP call)", async () => {
     const http = createMockHttpClient();
-    const res = await createProxyListHandler(toolContext(http))({
+    const res = await manageProxyListHandler(toolContext(http))({
+      action: "create",
       proxy_id: "prx_abc", name: "Test", country: "us", countries: ["us", "gb"],
     });
     expect(res.isError).toBe(true);
@@ -747,7 +749,8 @@ describe("create_proxy_list", () => {
 
   it("countries with a subfilter → toolError (no HTTP call)", async () => {
     const http = createMockHttpClient();
-    const res = await createProxyListHandler(toolContext(http))({
+    const res = await manageProxyListHandler(toolContext(http))({
+      action: "create",
       proxy_id: "prx_abc", name: "Test", countries: ["us", "gb"], region: "California",
     });
     expect(res.isError).toBe(true);
@@ -758,7 +761,7 @@ describe("create_proxy_list", () => {
     const http = createMockHttpClient();
     const ctx = toolContext(http);
     for (const geo of [{ isp: "Carrier A" }, { isp: "Carrier A", region: "California" }, { isp: "Carrier A", city: "Los Angeles" }]) {
-      const res = await createProxyListHandler(ctx)({ proxy_id: "prx_abc", name: "Test", country: "us", ...geo });
+      const res = await manageProxyListHandler(ctx)({ action: "create", proxy_id: "prx_abc", name: "Test", country: "us", ...geo });
       expect(res.isError).toBe(true);
       expect(textOf(res)).toContain("isp needs a region and a city");
     }
@@ -771,7 +774,8 @@ describe("create_proxy_list", () => {
       status: 201, headers: new Headers(),
       body: { success: true, data: { list: listFixture("lst_new", { country: "us", region: "California", city: "Los Angeles", isp: "Carrier A" }) } },
     });
-    const res = await createProxyListHandler(toolContext(http))({
+    const res = await manageProxyListHandler(toolContext(http))({
+      action: "create",
       proxy_id: "prx_abc", name: "Test", country: "us", region: "California", city: "Los Angeles", isp: "Carrier A",
     });
     expect(res.isError).toBeFalsy();
@@ -784,7 +788,8 @@ describe("create_proxy_list", () => {
       status: 201, headers: new Headers(),
       body: { success: true, data: { list: listFixture("lst_new", { countries: ["us", "gb"] }) } },
     });
-    const res = await createProxyListHandler(toolContext(http))({
+    const res = await manageProxyListHandler(toolContext(http))({
+      action: "create",
       proxy_id: "prx_abc",
       name: "Test",
       countries: ["us", "gb"],
@@ -795,16 +800,14 @@ describe("create_proxy_list", () => {
   });
 });
 
-// ── delete_proxy_list ───────────────────────────────────────────────────────
-
-describe("delete_proxy_list", () => {
+describe("manage_proxy_list delete", () => {
   it("encodes both ids so a crafted list id cannot retarget the request", async () => {
     const http = createMockHttpClient();
     http.expect("DELETE", "/v1/proxies/prx_abc/lists/..%2F..%2F..%2Frentals%2Fren_x", {
       status: 404, headers: new Headers(),
       body: { success: false, error: { code: "PROXY_LIST_NOT_FOUND", message: "Proxy list not found.", request_id: "req_x" } },
     });
-    const res = await deleteProxyListHandler(toolContext(http))({ proxy_id: "prx_abc", list_id: "../../../rentals/ren_x" });
+    const res = await manageProxyListHandler(toolContext(http))({ action: "delete", proxy_id: "prx_abc", list_id: "../../../rentals/ren_x" });
     expect(res.isError).toBe(true);
     expect(http.history[0].path).toBe("/v1/proxies/prx_abc/lists/..%2F..%2F..%2Frentals%2Fren_x");
   });
@@ -815,9 +818,49 @@ describe("delete_proxy_list", () => {
       status: 204, headers: new Headers(),
       body: { success: true, data: null },
     });
-    const res = await deleteProxyListHandler(toolContext(http))({ proxy_id: "prx_abc", list_id: "lst_xyz" });
+    const res = await manageProxyListHandler(toolContext(http))({ action: "delete", proxy_id: "prx_abc", list_id: "lst_xyz" });
     expect(res.isError).toBeFalsy();
     expect(http.history[0].headers["Idempotency-Key"]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(textOf(res)).toBe("List lst_xyz deleted.");
+    expect(res.structuredContent).toEqual({ action: "delete", proxy_id: "prx_abc", list_id: "lst_xyz" });
+  });
+});
+
+describe("manage_proxy_list - each action takes only its own fields", () => {
+  /** The refusal text; nothing may reach the API. */
+  const refused = async (args: ManageProxyListArgs) => {
+    const http = createMockHttpClient();
+    const res = await manageProxyListHandler(toolContext(http))(args);
+    expect(res.isError).toBe(true);
+    expect(http.history).toHaveLength(0);
+    return textOf(res);
+  };
+
+  it("create refuses a list_id and needs a name", async () => {
+    expect(await refused({ action: "create", proxy_id: "prx_abc", list_id: "list_1", name: "Test", country: "US" }))
+      .toBe("action=create does not take list_id (list_id is for update and delete); nothing was changed.");
+    expect(await refused({ action: "create", proxy_id: "prx_abc", country: "US" })).toBe("action=create needs a name; nothing was changed.");
+  });
+
+  it("update refuses network (set at creation only) and needs a list_id", async () => {
+    expect(await refused({ action: "update", proxy_id: "prx_abc", list_id: "list_1", network: "203.0.113.7" })).toBe(
+      "action=update does not take network (an IP whitelist is set at creation only: delete the list and create a new one); nothing was changed.",
+    );
+    expect(await refused({ action: "update", proxy_id: "prx_abc", name: "x" })).toBe("action=update needs list_id (from get_proxy_status); nothing was changed.");
+  });
+
+  it("delete takes only proxy_id and list_id, and needs the list_id", async () => {
+    expect(await refused({ action: "delete", proxy_id: "prx_abc", list_id: "list_1", name: "x", country: "US", rotation_mode: "instant", network: "203.0.113.7" })).toBe(
+      "action=delete does not take name, country, rotation_mode, network (it takes only proxy_id and list_id); nothing was changed.",
+    );
+    expect(await refused({ action: "delete", proxy_id: "prx_abc" })).toBe("action=delete needs list_id (from get_proxy_status); nothing was changed.");
+  });
+
+  it("a field left undefined counts as not given", async () => {
+    const http = createMockHttpClient();
+    http.expect("DELETE", "/v1/proxies/prx_abc/lists/list_1", { status: 204, headers: new Headers(), body: { success: true, data: null } });
+    const res = await manageProxyListHandler(toolContext(http))({ action: "delete", proxy_id: "prx_abc", list_id: "list_1", name: undefined });
+    expect(res.isError).toBeFalsy();
   });
 });
 
@@ -1045,13 +1088,14 @@ function listResp(id: string, overrides: Record<string, unknown> = {}) {
 }
 const listOk = (list: Record<string, unknown>) => ({ status: 200, headers: new Headers(), body: { success: true, data: { list } } });
 
-describe("create_proxy_list - IP whitelist", () => {
+describe("manage_proxy_list create - IP whitelist", () => {
   it("sends network and renders the bare endpoint instead of a login", async () => {
     const http = createMockHttpClient();
     http.expect("POST", "/v1/proxies/prx_abc/lists", listOk(listResp("list_ip", {
       credentials: null, entries: ["proxy.voidmob.com:10000"], network: "203.0.113.7,198.51.100.0/24",
     })));
-    const res = await createProxyListHandler(toolContext(http))({
+    const res = await manageProxyListHandler(toolContext(http))({
+      action: "create",
       proxy_id: "prx_abc", name: "vm", country: "US", network: "203.0.113.7,198.51.100.0/24",
     });
     expect(res.isError).toBeFalsy();
@@ -1067,16 +1111,17 @@ describe("create_proxy_list - IP whitelist", () => {
   it("omits network when not given (login/password list)", async () => {
     const http = createMockHttpClient();
     http.expect("POST", "/v1/proxies/prx_abc/lists", listOk(listResp("list_pw")));
-    await createProxyListHandler(toolContext(http))({ proxy_id: "prx_abc", name: "pw", country: "US" });
+    await manageProxyListHandler(toolContext(http))({ action: "create", proxy_id: "prx_abc", name: "pw", country: "US" });
     expect(http.history[0].body).not.toHaveProperty("network");
   });
 });
 
-describe("update_proxy_list", () => {
+describe("manage_proxy_list update", () => {
   it("PATCHes only the given fields with an idempotency key", async () => {
     const http = createMockHttpClient();
     http.expect("PATCH", "/v1/proxies/prx_abc/lists/list_1", listOk(listResp("list_1", { country: "DE", city: "Berlin", rotation_period_seconds: 600 })));
-    const res = await updateProxyListHandler(toolContext(http))({
+    const res = await manageProxyListHandler(toolContext(http))({
+      action: "update",
       proxy_id: "prx_abc", list_id: "list_1", country: "DE", city: "Berlin", rotation_period_seconds: 600,
     });
     expect(res.isError).toBeFalsy();
@@ -1084,22 +1129,22 @@ describe("update_proxy_list", () => {
     expect(http.history[0].headers["Idempotency-Key"]).toMatch(/^[0-9a-f-]{36}$/);
     expect(textOf(res)).toContain("geo=DE/Berlin");
     expect(textOf(res)).toContain("rotation=600s");
-    expect(res.structuredContent?.list).toMatchObject({ id: "list_1", city: "Berlin" });
+    expect(res.structuredContent).toMatchObject({ action: "update", list: { id: "list_1", city: "Berlin" } });
   });
 
   it("switching to several countries sends countries alone", async () => {
     const http = createMockHttpClient();
     http.expect("PATCH", "/v1/proxies/prx_abc/lists/list_1", listOk(listResp("list_1", { country: null, countries: ["US", "CA"] })));
-    await updateProxyListHandler(toolContext(http))({ proxy_id: "prx_abc", list_id: "list_1", countries: ["US", "CA"], rotation_mode: "delayed_5s", format: "socks5_url", name: "na" });
+    await manageProxyListHandler(toolContext(http))({ action: "update", proxy_id: "prx_abc", list_id: "list_1", countries: ["US", "CA"], rotation_mode: "delayed_5s", format: "socks5_url", name: "na" });
     expect(http.history[0].body).toEqual({ countries: ["US", "CA"], rotation_mode: "delayed_5s", format: "socks5_url", name: "na" });
   });
 
   it("nothing to change, or a geo conflict, is refused before any request", async () => {
     const http = createMockHttpClient();
     const ctx = toolContext(http);
-    expect((await updateProxyListHandler(ctx)({ proxy_id: "prx_abc", list_id: "list_1" })).isError).toBe(true);
-    expect((await updateProxyListHandler(ctx)({ proxy_id: "prx_abc", list_id: "list_1", country: "US", countries: ["US", "CA"] })).isError).toBe(true);
-    expect((await updateProxyListHandler(ctx)({ proxy_id: "prx_abc", list_id: "list_1", countries: ["US", "CA"], city: "Austin" })).isError).toBe(true);
+    expect((await manageProxyListHandler(ctx)({ action: "update", proxy_id: "prx_abc", list_id: "list_1" })).isError).toBe(true);
+    expect((await manageProxyListHandler(ctx)({ action: "update", proxy_id: "prx_abc", list_id: "list_1", country: "US", countries: ["US", "CA"] })).isError).toBe(true);
+    expect((await manageProxyListHandler(ctx)({ action: "update", proxy_id: "prx_abc", list_id: "list_1", countries: ["US", "CA"], city: "Austin" })).isError).toBe(true);
     expect(http.history).toHaveLength(0);
   });
 
@@ -1110,7 +1155,7 @@ describe("update_proxy_list", () => {
       headers: new Headers(),
       body: { success: false, error: { code: "PROXY_GEO_CONFLICT", message: "isp needs a region and a city.", request_id: "req_geo" } },
     });
-    const res = await updateProxyListHandler(toolContext(http))({ proxy_id: "prx_abc", list_id: "list_1", isp: "Carrier A" });
+    const res = await manageProxyListHandler(toolContext(http))({ action: "update", proxy_id: "prx_abc", list_id: "list_1", isp: "Carrier A" });
     expect(res.isError).toBe(true);
     expect(http.history[0].body).toEqual({ isp: "Carrier A" });
     expect(textOf(res)).toContain("A carrier (isp) needs a region and a city");
@@ -1120,7 +1165,7 @@ describe("update_proxy_list", () => {
   it("encodes both ids as single path segments", async () => {
     const http = createMockHttpClient();
     http.expect("PATCH", "/v1/proxies/prx_abc/lists/list_a%2F..%2Fb", { status: 404, headers: new Headers(), body: { success: false, error: { code: "PROXY_LIST_NOT_FOUND", message: "Proxy list not found.", request_id: "r" } } });
-    const res = await updateProxyListHandler(toolContext(http))({ proxy_id: "prx_abc", list_id: "list_a/../b", name: "x" });
+    const res = await manageProxyListHandler(toolContext(http))({ action: "update", proxy_id: "prx_abc", list_id: "list_a/../b", name: "x" });
     expect(res.isError).toBe(true);
   });
 });

@@ -129,10 +129,11 @@ function permissionDeniedText(err: HttpError, reqLine: string): string {
 }
 
 // A write that got no verdict may still have been applied (and charged).
-const UNCERTAIN_WRITE =
-  "No confirmation came back, so this request may or may not have gone through - a purchase may already be charged. " +
+const VERIFY_FIRST =
   "Do not repeat it yet: first check list_orders, the matching get tool or get_account (balance), " +
   "and only buy again once you have confirmed nothing was bought.";
+const UNCERTAIN_WRITE =
+  `No confirmation came back, so this request may or may not have gone through - a purchase may already be charged. ${VERIFY_FIRST}`;
 
 const CHECK_BEFORE_REBUY =
   "check list_orders, the matching get tool or get_account (balance) before buying again";
@@ -169,6 +170,15 @@ export function mapApiError(err: unknown, links: ErrorLinks = DEFAULT_LINKS): st
   const reqLine = err.requestId ? ` (request_id: ${err.requestId})` : "";
   const wait = retryAfterSeconds(err);
   const write = isWriteMethod(err.meta.method);
+
+  // The first attempt got no answer, so whatever the retry says, it may have
+  // gone through. (An in-flight replay already says so, with its wait.)
+  if (err.meta.afterUncertain && err.code !== "IDEMPOTENCY_REPLAY_IN_FLIGHT") {
+    return (
+      `The first attempt got no answer and the retry came back ${err.code}, so this request may or may not have gone through - ` +
+      `a purchase may already be charged. ${VERIFY_FIRST}${reqLine}`
+    );
+  }
 
   switch (err.code) {
     case "UNAUTHENTICATED":
@@ -251,6 +261,12 @@ export function mapApiError(err: unknown, links: ErrorLinks = DEFAULT_LINKS): st
         `This number is already kept, or its keep is being set up, so nothing new was charged. Do not call keep_number again: ` +
         `read the verification with get_rental, whose kept_rental_id is the 30-day rental once it exists, or find it with list_orders kind='rental'${reqLine}`
       );
+    case "RENEWAL_IN_PROGRESS":
+      // Premium eSIMs: an earlier renewal is charged and still being confirmed.
+      return (
+        `A renewal of this eSIM is still being confirmed, so nothing was charged. Check get_esim_status: once renewal_pending is false, ` +
+        `the term end shows whether that renewal landed. Renew again only if the user still wants another term${reqLine}`
+      );
     case "CANCEL_WINDOW_NOT_OPEN":
       return `Cancellation is not available yet. ${wait ? `Try again in ${wait}s` : "Try again shortly"}${reqLine}`;
     case "CANCEL_NOT_ALLOWED":
@@ -261,6 +277,15 @@ export function mapApiError(err: unknown, links: ErrorLinks = DEFAULT_LINKS): st
     case "PROVISIONING_FAILED":
       return `The order could not be completed, and its charge was refunded to your balance. You can retry${reqLine}`;
     case "SERVICE_UNAVAILABLE":
+      // A Premium eSIM's price changed while the order was placed: refused,
+      // nothing charged.
+      if (err.details?.reason === "price_changed") {
+        return (
+          `The price changed while this was being placed, so nothing was charged or changed. Check the current price again ` +
+          `(search_esim_plans with premium=true for a purchase, get_esim_status for a renewal or auto-renew), show it to the user, ` +
+          `and only with their go-ahead call this tool again with it as max_price_cents${reqLine}`
+        );
+      }
       // VoidMob paused buying through app connections: refused before
       // anything ran. Matched by its reason only; any other 503 keeps the
       // API's own message.

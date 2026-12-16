@@ -4,7 +4,7 @@
     "title": "VoidMob Public API",
     "version": "1.0.0",
     "summary": "SMS verifications, mobile proxies, and webhooks for programmatic use.",
-    "description": "The VoidMob Public API (`/api/v1`) exposes the same surface that powers the\ndashboard - SMS verifications, mobile/GB proxy provisioning, real-time\nbalance, and outbound webhooks - under a stable, programmatic contract.\n\nRunning higher volumes? Custom pricing is available -\n[contact us](https://voidmob.com/contact).\n\n## Conventions\n\n- **Base URL:** `https://dashboard.voidmob.com/api/v1`\n- **Authentication:** Bearer token. Issue keys from\n  [Developers - API Keys](https://dashboard.voidmob.com/developers/api-keys).\n  Live keys are prefixed `vmk_live_`.\n- **Money:** all monetary values are **USD cents** as integers. The API\n  never returns floats for money.\n- **Identifiers:** every public id has a stable prefix (`svc_`, `ver_`,\n  `ren_`, `prx_`, `plan_`, `pool_`, `list_`, `whep_`, `esim_`, `prod_`,\n  `dep_`, `evt_`). Treat them as opaque.\n- **Envelopes:** every JSON response is either\n  `{ \"success\": true, \"data\": ... }` or\n  `{ \"success\": false, \"error\": { code, message, docs_url, request_id, details? } }`.\n- **Idempotency:** order-creating and money-moving POST / PATCH / DELETE\n  requests require an `Idempotency-Key` header (any string up to 255\n  chars) - see each operation's parameters for whether it is required.\n  Lighter-weight management calls (webhook-endpoint create/delete,\n  auto-renew toggle, dedicated IP rotation) do not. Re-sending the same\n  key with the same body replays the original response; a different body\n  returns `409 IDEMPOTENCY_CONFLICT`.\n- **Rate limits:** every response carries `X-RateLimit-Limit`,\n  `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (unix seconds). 429s\n  additionally carry `Retry-After`.\n- **Pricing:** SMS prices drift between catalog and create. Send\n  `max_price_cents` to cap how much you authorize; if the lowest\n  available price is above that cap, the API returns `409 PRICE_OVER_CAP`\n  with both your cap and the current price in the error details. No\n  partial state is created. See `verifications` and `rentals`.\n- **Permission levels:** every key has a level - View (reads), Manage\n  (also changes that don't spend, and turning auto-renew off) or Buy\n  (also every purchase, and turning auto-renew on). A call above the\n  key's level returns `403 PERMISSION_DENIED` with `details.permission`,\n  `details.required_permission` and `details.settings_url`. Existing keys\n  are Buy.\n- **Optional spending limits:** the owner can set a maximum per order and\n  a daily limit (rolling 24 hours, net of refunds) on a key. Both are off\n  by default. A refused order returns `402 ORDER_LIMIT_EXCEEDED` or\n  `402 DAILY_SPEND_CAP_EXCEEDED` with `details.limit_cents`,\n  `details.remaining_cents` (the largest single order allowed right now)\n  and `details.settings_url`. Nothing is charged. Retry with a new\n  `Idempotency-Key`. Cron auto-renewals are never counted. `GET /v1/me`\n  returns the key's level, limits and spend.\n- **Connected apps:** people connect apps to their account through the\n  hosted MCP server (`https://mcp.voidmob.com/mcp`) with a VoidMob sign-in.\n  An app gets a connection with its own level and limits, and acts through\n  this API. A connection can never turn auto-renew on, create IP-whitelist\n  proxy lists or register webhook endpoints (`403 PERMISSION_DENIED`,\n  `details.reason: connection_not_allowed`). The authorization server\n  metadata is at `/.well-known/oauth-authorization-server`; MCP clients\n  handle the sign-in themselves.\n",
+    "description": "The VoidMob Public API (`/api/v1`) exposes the same surface that powers the\ndashboard - SMS verifications, mobile/GB proxy provisioning, real-time\nbalance, and outbound webhooks - under a stable, programmatic contract.\n\nRunning higher volumes? Custom pricing is available -\n[contact us](https://voidmob.com/contact).\n\n## Conventions\n\n- **Base URL:** `https://dashboard.voidmob.com/api/v1`\n- **Authentication:** Bearer token. Issue keys from\n  [Developers - API Keys](https://dashboard.voidmob.com/developers/api-keys).\n  Live keys are prefixed `vmk_live_`.\n- **Money:** all monetary values are **USD cents** as integers. The API\n  never returns floats for money.\n- **Identifiers:** every public id has a stable prefix (`svc_`, `ver_`,\n  `ren_`, `prx_`, `plan_`, `pool_`, `list_`, `whep_`, `esim_`, `prod_`,\n  `pes_`, `dep_`, `evt_`). Treat them as opaque.\n- **Envelopes:** every JSON response is either\n  `{ \"success\": true, \"data\": ... }` or\n  `{ \"success\": false, \"error\": { code, message, docs_url, request_id, details? } }`.\n- **Idempotency:** order-creating and money-moving POST / PATCH / DELETE\n  requests require an `Idempotency-Key` header (any string up to 255\n  chars) - see each operation's parameters for whether it is required.\n  Lighter-weight management calls (webhook-endpoint create/delete,\n  auto-renew toggle, dedicated IP rotation) do not. Re-sending the same\n  key with the same body replays the original response; a different body\n  returns `409 IDEMPOTENCY_CONFLICT`.\n- **Rate limits:** every response carries `X-RateLimit-Limit`,\n  `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (unix seconds). 429s\n  additionally carry `Retry-After`.\n- **Pricing:** SMS prices drift between catalog and create. Send\n  `max_price_cents` to cap how much you authorize; if the lowest\n  available price is above that cap, the API returns `409 PRICE_OVER_CAP`\n  with both your cap and the current price in the error details. No\n  partial state is created. See `verifications` and `rentals`.\n- **Permission levels:** every key has a level - View (reads), Manage\n  (also changes that don't spend, and turning auto-renew off) or Buy\n  (also every purchase, and turning auto-renew on). A call above the\n  key's level returns `403 PERMISSION_DENIED` with `details.permission`,\n  `details.required_permission` and `details.settings_url`. Existing keys\n  are Buy.\n- **Optional spending limits:** the owner can set a maximum per order and\n  a daily limit (rolling 24 hours, net of refunds) on a key. Both are off\n  by default. A refused order returns `402 ORDER_LIMIT_EXCEEDED` or\n  `402 DAILY_SPEND_CAP_EXCEEDED` with `details.limit_cents`,\n  `details.remaining_cents` (the largest single order allowed right now)\n  and `details.settings_url`. Nothing is charged. Retry with a new\n  `Idempotency-Key`. Cron auto-renewals are never counted. `GET /v1/me`\n  returns the key's level, limits and spend.\n- **Connected apps:** people connect apps to their account through the\n  hosted MCP server (`https://mcp.voidmob.com/mcp`) with a VoidMob sign-in.\n  An app gets a connection with its own level and limits, and acts through\n  this API. A connection can never turn auto-renew on, create IP-whitelist\n  proxy lists or register webhook endpoints (`403 PERMISSION_DENIED`,\n  `details.reason: connection_not_allowed`). The authorization server\n  metadata is at `/.well-known/oauth-authorization-server`; MCP clients\n  handle the sign-in themselves.\n",
     "contact": {
       "name": "VoidMob",
       "url": "https://voidmob.com",
@@ -74,6 +74,10 @@
     {
       "name": "eSIM",
       "description": "Purchase and manage eSIM orders, browse the product catalog, and top up data."
+    },
+    {
+      "name": "Premium eSIMs",
+      "description": "One long-term line on one eSIM: unlimited data, real mobile numbers and\nalways-on network protection, paid per term of 1, 6 or 12 months from the\nbalance.\n"
     },
     {
       "name": "Deposits",
@@ -1124,6 +1128,728 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/premium_esim_plans": {
+      "get": {
+        "operationId": "listPremiumEsimPlans",
+        "tags": [
+          "Premium eSIMs"
+        ],
+        "summary": "List the Premium eSIM plans",
+        "description": "The six Premium eSIM plans (Data and Calls & Data, each for 1, 6 or 12\nmonths) at the caller's own prices, each marked `available` when it can\nbe bought right now, and the countries the first number can be picked\nin. Every plan carries its price, available or not: `price_cents` is\nwhat a purchase of it charges.\n",
+        "responses": {
+          "200": {
+            "description": "The six plans and the first-number countries.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumEsimPlansEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED"
+          },
+          "500": {
+            "$ref": "#/components/responses/INTERNAL_ERROR"
+          }
+        }
+      }
+    },
+    "/premium_esims": {
+      "get": {
+        "operationId": "listPremiumEsims",
+        "tags": [
+          "Premium eSIMs"
+        ],
+        "summary": "List the caller's Premium eSIMs",
+        "description": "Returns a cursor-paginated list of the caller's Premium eSIMs, newest\npurchase first, whether they were bought in the dashboard or through the\nAPI. Up to 100 items per page (default 50). Use `next_cursor` from the\nresponse to fetch the next page; a malformed cursor starts again at the\nfirst page.\n",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            },
+            "description": "Maximum number of results per page."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque pagination cursor from a previous response's `next_cursor`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of Premium eSIMs.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumEsimListEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/VALIDATION_ERROR"
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED"
+          },
+          "500": {
+            "$ref": "#/components/responses/INTERNAL_ERROR"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createPremiumEsim",
+        "tags": [
+          "Premium eSIMs"
+        ],
+        "summary": "Buy a Premium eSIM",
+        "description": "Buys a Premium eSIM on one of the plans of `GET /v1/premium_esim_plans`\nand charges the account's price for it from the balance. Needs Buy\naccess and an `Idempotency-Key`: a retry with the same key and body\nreturns the first answer and never charges twice, also after the 24\nhours the answer is kept (another body after them is a new purchase).\n`503 PRODUCT_UNAVAILABLE` and `503 SERVICE_UNAVAILABLE` charge nothing\nand are not kept: retry with the same key. A request interrupted on our\nside is answered by a same-key retry after about five minutes.\n\n`max_price_cents` is optional: left out, the account's price now is\ncharged; sent, a price above it returns `409 PRICE_OVER_CAP` and\nnothing is charged.\n\n`201` means the eSIM is delivered (`status: active`). `202` means the\npurchase is charged and still being confirmed (`status: setting_up`):\npoll `GET /v1/premium_esims/{id}` until it reads `active`. If it cannot\nbe set up, the eSIM leaves your list (its GET returns\n`404 ESIM_NOT_FOUND`) and the full charge goes back to the balance. Do\nnot buy again with a new key while it is `setting_up`. The term starts\nat purchase.\n\n`auto_renew: true` turns auto-renew on with the purchase, capped at the\nprice charged; it is refused for app connections.\n\nA burst answers `503 PRODUCT_UNAVAILABLE` (nothing free to sell right\nnow) or `429 RATE_LIMITED` (5 purchase attempts a minute per account,\nshared with the dashboard): check `available` on the plans and retry\nwith backoff.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PremiumEsimPurchaseBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Delivered. Returns the new Premium eSIM (`status` `active`).",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumEsimEnvelope"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Charged and still being confirmed (`status` `setting_up`). Poll\n`GET /v1/premium_esims/{id}`; not an error, so do not retry with a\nnew Idempotency-Key.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumEsimEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR` - a missing `Idempotency-Key`, an unreadable body,\nor a plan, term or `number_country` that cannot be bought. Nothing\nis charged.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "402": {
+            "description": "Payment refused, nothing charged. Body discriminates by `error.code`:\n- `INSUFFICIENT_BALANCE` - the balance does not cover the price\n- `ORDER_LIMIT_EXCEEDED` / `DAILY_SPEND_CAP_EXCEEDED` - the key's spending limits\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Body discriminates by `error.code`:\n- `PERMISSION_DENIED` - the key is below the Buy level, or an app connection sent `auto_renew: true`\n- `FORBIDDEN` - this account cannot buy\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts. Body discriminates by `error.code`:\n- `IDEMPOTENCY_CONFLICT`, `IDEMPOTENCY_REPLAY_IN_FLIGHT`\n- `PRICE_OVER_CAP` - the account's price is above `max_price_cents`; nothing is charged, `details.available_price_cents` is the price\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PriceOverCapError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED"
+          },
+          "500": {
+            "$ref": "#/components/responses/INTERNAL_ERROR"
+          },
+          "503": {
+            "description": "Body discriminates by `error.code`:\n- `PRODUCT_UNAVAILABLE` - not available right now; nothing charged. Check `available` on the plans and retry with backoff, with the same key\n- `SERVICE_UNAVAILABLE` - the price changed while the order was placed; nothing charged, send the same key again\n- `PROVISIONING_FAILED` - the eSIM could not be set up; the full charge went back to the balance\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/premium_esims/{id}": {
+      "get": {
+        "operationId": "getPremiumEsim",
+        "tags": [
+          "Premium eSIMs"
+        ],
+        "summary": "Get one Premium eSIM by id",
+        "description": "Returns one of the caller's Premium eSIMs. An id that belongs to another\naccount, an unknown id and an id of any other shape all return\n`404 ESIM_NOT_FOUND`.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PremiumEsimId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Premium eSIM.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumEsimEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "404": {
+            "$ref": "#/components/responses/ESIM_NOT_FOUND"
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED"
+          },
+          "500": {
+            "$ref": "#/components/responses/INTERNAL_ERROR"
+          }
+        }
+      }
+    },
+    "/premium_esims/{id}/renew": {
+      "post": {
+        "operationId": "renewPremiumEsim",
+        "tags": [
+          "Premium eSIMs"
+        ],
+        "summary": "Renew a Premium eSIM by hand",
+        "description": "Renews one of the caller's Premium eSIMs for its current term length or\na longer one (`renewal_options` on the eSIM), same plan type, and\ncharges the account's price for it from the balance. Needs Buy access\nand an `Idempotency-Key`: a retry with the same key and body returns the\nfirst answer and never charges twice, also after the 24 hours the answer\nis kept (another body after them is a new renewal); the same key on\nanother eSIM returns `409 IDEMPOTENCY_CONFLICT`. `503\nPRODUCT_UNAVAILABLE`, `503 SERVICE_UNAVAILABLE`, `409\nRENEWAL_IN_PROGRESS` and `422 ESIM_NOT_ACTIVE` charge nothing and are\nnot kept: retry with the same key. A request interrupted on our side is\nanswered by a same-key retry after about five minutes.\n\n`max_price_cents` is optional: left out, the account's price now is\ncharged; sent, a price above it returns `409 PRICE_OVER_CAP` and\nnothing is charged.\n\n`200` means the new term landed (`term_ends_at` moved). `202` means the\nrenewal is charged and still being confirmed (`renewal_pending: true`):\npoll `GET /v1/premium_esims/{id}` until `renewal_pending` is `false`. If\nit cannot be completed, the full charge goes back to the balance and\n`term_ends_at` stays where it was. While a renewal is pending, another\nreturns `409 RENEWAL_IN_PROGRESS`.\n\nAn `ended` eSIM can be renewed too: a renewal within 90 days after the\nterm ended keeps the eSIM and its numbers.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PremiumEsimId"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PremiumEsimRenewBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Renewed. Returns the eSIM with its new `term_ends_at`.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumEsimEnvelope"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Charged and still being confirmed (`renewal_pending` `true`). Poll\n`GET /v1/premium_esims/{id}`; not an error, so do not retry with a\nnew Idempotency-Key.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumEsimEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR` - a missing `Idempotency-Key`, an unreadable body,\nor a term shorter than the current one. Nothing is charged.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "402": {
+            "description": "Payment refused, nothing charged. Body discriminates by `error.code`:\n- `INSUFFICIENT_BALANCE` - the balance does not cover the price\n- `ORDER_LIMIT_EXCEEDED` / `DAILY_SPEND_CAP_EXCEEDED` - the key's spending limits\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/PERMISSION_DENIED"
+          },
+          "404": {
+            "$ref": "#/components/responses/ESIM_NOT_FOUND"
+          },
+          "409": {
+            "description": "Conflicts, nothing charged. Body discriminates by `error.code`:\n- `RENEWAL_IN_PROGRESS` - another renewal of this eSIM is being confirmed; the same key can be sent again once `renewal_pending` is `false`\n- `IDEMPOTENCY_CONFLICT` - the key was used with another body or on another eSIM; `IDEMPOTENCY_REPLAY_IN_FLIGHT`\n- `PRICE_OVER_CAP` - the account's price is above `max_price_cents`; `details.available_price_cents` is the price\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PriceOverCapError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`ESIM_GONE` - the eSIM can no longer be renewed. Nothing is charged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`ESIM_NOT_ACTIVE` - the eSIM is still being set up. Nothing is charged; send the same key again once it is active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED"
+          },
+          "500": {
+            "$ref": "#/components/responses/INTERNAL_ERROR"
+          },
+          "503": {
+            "description": "Body discriminates by `error.code`:\n- `PRODUCT_UNAVAILABLE` - not available right now; nothing charged. Retry with backoff, with the same key\n- `SERVICE_UNAVAILABLE` - the price changed while the order was placed; nothing charged, send the same key again\n- `PROVISIONING_FAILED` - the renewal could not be completed; the full charge went back to the balance\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/premium_esims/{id}/auto_renew": {
+      "post": {
+        "operationId": "setPremiumEsimAutoRenew",
+        "tags": [
+          "Premium eSIMs"
+        ],
+        "summary": "Turn auto-renew on or off on a Premium eSIM",
+        "description": "Sets auto-renew to an explicit state. Calling with the same state twice\nchanges nothing, so no `Idempotency-Key` is needed.\n\n`enabled: true` needs Buy access and is refused for app connections. It\nworks only while the eSIM is `active` and caps automatic renewals at the\naccount's price for the eSIM's current term length now (`cap_cents`).\nAuto-renew then renews the same term length 24 hours before the term\nends, from the balance. Send `max_price_cents` to refuse a cap above the\namount you expect: above it the call returns `409 PRICE_OVER_CAP` and\nnothing changes. With a per-order limit on the key, one renewal must fit\nunder it (`402 ORDER_LIMIT_EXCEEDED` otherwise).\n\n`enabled: false` needs Manage access and works in any state.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PremiumEsimId"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PremiumEsimAutoRenewBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Auto-renew set. Returns the eSIM.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumEsimEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR` - an unreadable body, or auto-renew already used\nevery try on this term: renew it by hand, then turn auto-renew on for\nthe next term.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "402": {
+            "description": "`ORDER_LIMIT_EXCEEDED` - one renewal costs more than the key's per-order limit. Nothing changes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`PERMISSION_DENIED` - turning auto-renew on needs Buy access, and an\napp connection can never turn it on (`details.reason`\n`connection_not_allowed`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ESIM_NOT_FOUND"
+          },
+          "409": {
+            "description": "`PRICE_OVER_CAP` - the renewal price is above `max_price_cents`;\n`details` carries `max_price_cents` and `available_price_cents`.\nNothing changes.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceOverCapError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`ESIM_GONE` - the eSIM can no longer be renewed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`ESIM_NOT_ACTIVE` - turning it on needs an active eSIM: this one is still being set up, or its term has ended (renew it first).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED"
+          },
+          "500": {
+            "$ref": "#/components/responses/INTERNAL_ERROR"
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE` - the price changed while the request was made. Nothing changes; try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/premium_esims/{id}/install_code": {
+      "post": {
+        "operationId": "getPremiumEsimInstallCode",
+        "tags": [
+          "Premium eSIMs"
+        ],
+        "summary": "Get a Premium eSIM's install code",
+        "description": "Returns the install code of one of the caller's Premium eSIMs: the\nwhole activation string (`lpa`, the text behind a QR code), and as a\nconvenience its server address (`smdp_address`) and activation code\n(`activation_code`). Use `lpa` to install; the other two are split from\nit and can be null if it does not have the usual shape. Needs\nManage access, because reading the code marks the eSIM as installed:\nfrom then on it can never go back to stock, and `install_code_shown` is\n`true`.\n\nOnly while the eSIM's term is `active`: a `setting_up` or `ended` eSIM\nanswers `422 ESIM_NOT_ACTIVE`. The code can be read again at any time\nand is the same, so there is no `Idempotency-Key`. It is read on each\nrequest and never stored on our side. Install and numbers reads share\none limit of 6 a minute per account, with the dashboard; the 7th answers\n`429 RATE_LIMITED` with `Retry-After`. `503 SERVICE_UNAVAILABLE` also\ncarries `Retry-After` (30 seconds): the code could not be read right\nnow, and nothing changed.\n\nWith `format=png` the same code is answered as a QR image instead\n(`image/png`, `Cache-Control: no-store`). It is the same read: same\naccess level, same limit, same refusals (as JSON), and it marks the\neSIM installed like the JSON answer does.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PremiumEsimId"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "png"
+              ]
+            },
+            "description": "Leave out for the JSON answer. `png` answers the install code as a QR image. Any other value answers `400 VALIDATION_ERROR`, and nothing is read."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The install code, as JSON or (with `format=png`) as a PNG QR image.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumInstallEnvelope"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/VALIDATION_ERROR"
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "403": {
+            "$ref": "#/components/responses/PERMISSION_DENIED"
+          },
+          "404": {
+            "$ref": "#/components/responses/ESIM_NOT_FOUND"
+          },
+          "410": {
+            "$ref": "#/components/responses/ESIM_GONE"
+          },
+          "422": {
+            "$ref": "#/components/responses/ESIM_NOT_ACTIVE"
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED"
+          },
+          "500": {
+            "$ref": "#/components/responses/INTERNAL_ERROR"
+          },
+          "503": {
+            "$ref": "#/components/responses/SERVICE_UNAVAILABLE"
+          }
+        }
+      }
+    },
+    "/premium_esims/{id}/numbers": {
+      "get": {
+        "operationId": "getPremiumEsimNumbers",
+        "tags": [
+          "Premium eSIMs"
+        ],
+        "summary": "List a Premium eSIM's numbers",
+        "description": "Returns the phone numbers on one of the caller's Premium eSIMs, how many\nmore it may hold (`allowance`) and the state of One-Time Call\n(`one_time_call`, Calls & Data only). Read on each request and never\nstored on our side. Answers an `active` or an `ended` eSIM (an ended one\nhas no `allowance`); a `setting_up` eSIM answers `422 ESIM_NOT_ACTIVE`\nand a `closed` one `410 ESIM_GONE`.\n\nAdding, removing and changing numbers, Caller ID and One-Time Call are\ndone in the dashboard, not through the API.\n\nInstall and numbers reads share one limit of 6 a minute per account,\nwith the dashboard; the 7th answers `429 RATE_LIMITED` with\n`Retry-After`. `503 SERVICE_UNAVAILABLE` also carries `Retry-After` (30\nseconds): the numbers could not be read right now.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PremiumEsimId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The eSIM's numbers.",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "$ref": "#/components/headers/X-RateLimit-Limit"
+              },
+              "X-RateLimit-Remaining": {
+                "$ref": "#/components/headers/X-RateLimit-Remaining"
+              },
+              "X-RateLimit-Reset": {
+                "$ref": "#/components/headers/X-RateLimit-Reset"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumNumbersEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UNAUTHENTICATED"
+          },
+          "404": {
+            "$ref": "#/components/responses/ESIM_NOT_FOUND"
+          },
+          "410": {
+            "$ref": "#/components/responses/ESIM_GONE"
+          },
+          "422": {
+            "$ref": "#/components/responses/ESIM_NOT_ACTIVE"
+          },
+          "429": {
+            "$ref": "#/components/responses/RATE_LIMITED"
+          },
+          "500": {
+            "$ref": "#/components/responses/INTERNAL_ERROR"
+          },
+          "503": {
+            "$ref": "#/components/responses/SERVICE_UNAVAILABLE"
           }
         }
       }
@@ -2769,7 +3495,7 @@
           "Proxies"
         ],
         "summary": "Purchase a proxy package",
-        "description": "Buys a mobile/GB proxy package or a Standard dedicated proxy, either\nby `plan_id` (charged to the wallet) or by `pool_id` (a mobile/GB\nsub-order drawn from a reseller GB pool the caller owns - see the\n`Proxy pools` tag). Provide exactly one of `plan_id` or `pool_id`.\nReturns **`202 Accepted`**. A mobile/GB package comes back\n`status: provisioning` and becomes active within 1-2 minutes. A\nStandard dedicated proxy comes back `active` with its `gateway` when\nthe device is issued immediately, otherwise `provisioning` (settled\nwithin about 5 minutes). The `proxy.ready` webhook fires when the\norder becomes active; `proxy.provisioning_failed` (with the refund)\nif it cannot be provisioned.\n\nFor a Standard dedicated plan, nothing is charged unless the plan is\nstill available: a sold-out plan returns `503 SERVICE_OUT_OF_STOCK`\nand a price above `max_price_cents` returns `409 PRICE_MISMATCH`,\nboth before any charge. Premium dedicated plans are not available\nover the API.\n\nWallet deduction and refund-on-failure are atomic for a `plan_id`\npurchase. A `pool_id` purchase never touches the wallet - GB is drawn\nfrom the pool's ledger and returned to it if provisioning fails.\n",
+        "description": "Buys a mobile/GB proxy package or a Standard dedicated proxy, either\nby `plan_id` (charged to the wallet) or by `pool_id` (a mobile/GB\nsub-order drawn from a reseller GB pool the caller owns - see the\n`Proxy pools` tag). Provide exactly one of `plan_id` or `pool_id`.\nReturns **`202 Accepted`**. A mobile/GB package comes back\n`status: provisioning` and becomes active within 1-2 minutes. A\nStandard dedicated proxy comes back `active` with its `gateway` when\nthe device is issued immediately, otherwise `provisioning` (settled\nwithin about 5 minutes). The `proxy.ready` webhook fires when the\norder becomes active; `proxy.provisioning_failed` (with the refund)\nif it cannot be provisioned.\n\nFor a Standard dedicated plan, nothing is charged unless the plan is\nstill available: a sold-out plan returns `503 SERVICE_OUT_OF_STOCK`\nand, when you send `max_price_cents`, a price above it returns\n`409 PRICE_MISMATCH`, both before any charge. Premium dedicated\nplans are not available over the API.\n\n`max_price_cents` is optional on a `plan_id` purchase: sent, it is a\nceiling and the call is refused above it before any balance moves;\nleft out, the plan's current price is charged. It is not used with\n`pool_id`.\n\nWallet deduction and refund-on-failure are atomic for a `plan_id`\npurchase. A `pool_id` purchase never touches the wallet - GB is drawn\nfrom the pool's ledger and returned to it if provisioning fails.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -3138,7 +3864,7 @@
           "Proxies"
         ],
         "summary": "Re-buy the plan on a package (adds a full plan of GB and one period)",
-        "description": "Adds one full plan allocation of GB on top of whatever is left and\nextends `expires_at` by one plan period (from now if the package had\nalready lapsed). Accepted on `active`, `exhausted`, and `expired`\npackages within 7 days of expiry; the package is `active` afterwards\nand the traffic webhooks are re-armed. Charged at the plan's current\nprice; refunded automatically on failure.\n\nOn a pool-backed sub-order (`proxy.pool_id` set), renew instead\nre-allocates the sub-order's **original** GB and duration from the\npool - not one plan period - at no incremental wallet charge.\n`max_price_cents` is ignored. See the `Proxy pools` tag.\n\nOn a Standard dedicated proxy, renew extends an `active` proxy by one\nterm of its own plan, from the current `expires_at`, at the price it\nwas bought at with your current discount. `max_price_cents` is\nrequired and checked before charging. An expired dedicated proxy\ncannot be renewed (`409 PROXY_EXPIRED`); a Premium one returns\n`422 NOT_SUPPORTED`. `proxy.renewed` fires on success.\n\nOne renewal, extend or top-up runs at a time on a proxy, mobile/GB or\nStandard dedicated, an auto-renewal included: a request while another\nis in progress on it returns `409 PROXY_NOT_READY` (\"A renewal or\ntop-up is already in progress - try again in a moment.\") and charges\nnothing. A 4xx response is cached under its `Idempotency-Key`, so\nretry with a new key.\n",
+        "description": "Adds one full plan allocation of GB on top of whatever is left and\nextends `expires_at` by one plan period (from now if the package had\nalready lapsed). Accepted on `active`, `exhausted`, and `expired`\npackages within 7 days of expiry; the package is `active` afterwards\nand the traffic webhooks are re-armed. Charged at the plan's current\nprice; refunded automatically on failure.\n\nOn a pool-backed sub-order (`proxy.pool_id` set), renew instead\nre-allocates the sub-order's **original** GB and duration from the\npool - not one plan period - at no incremental wallet charge.\n`max_price_cents` is ignored. See the `Proxy pools` tag.\n\nOn a Standard dedicated proxy, renew extends an `active` proxy by one\nterm of its own plan, from the current `expires_at`, at the price it\nwas bought at with your current discount. `max_price_cents` is an\noptional ceiling, checked before charging when sent. An expired\ndedicated proxy cannot be renewed (`409 PROXY_EXPIRED`); a Premium\none returns `422 NOT_SUPPORTED`. `proxy.renewed` fires on success.\n\nOne renewal, extend or top-up runs at a time on a proxy, mobile/GB or\nStandard dedicated, an auto-renewal included: a request while another\nis in progress on it returns `409 PROXY_NOT_READY` (\"A renewal or\ntop-up is already in progress - try again in a moment.\") and charges\nnothing. A 4xx response is cached under its `Idempotency-Key`, so\nretry with a new key.\n",
         "parameters": [
           {
             "name": "id",
@@ -8313,8 +9039,7 @@
       "CreateProxyFromPlanRequest": {
         "type": "object",
         "required": [
-          "plan_id",
-          "max_price_cents"
+          "plan_id"
         ],
         "additionalProperties": false,
         "properties": {
@@ -8323,7 +9048,8 @@
           },
           "max_price_cents": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Optional price ceiling in USD cents. A price above it returns `409 PRICE_MISMATCH` and nothing is charged. Left out, the plan's current price is charged."
           },
           "webhook_endpoint_id": {
             "$ref": "#/components/schemas/WebhookEndpointId"
@@ -8382,7 +9108,7 @@
           "max_price_cents": {
             "type": "integer",
             "minimum": 0,
-            "description": "Required for a catalog (plan-backed) package; ignored for a pool-backed sub-order, where GB is drawn from the pool instead."
+            "description": "Optional price ceiling in USD cents for a catalog (plan-backed) package. A price above it returns `409 PRICE_MISMATCH` and nothing is charged. Left out, the current price is charged. Ignored for a pool-backed sub-order, where GB is drawn from the pool instead."
           }
         }
       },
@@ -8426,7 +9152,7 @@
           "max_price_cents": {
             "type": "integer",
             "minimum": 0,
-            "description": "Required for a catalog (plan-backed) package; ignored for a pool-backed sub-order, where GB is drawn from the pool instead."
+            "description": "Optional price ceiling in USD cents for a catalog (plan-backed) package. A price above it returns `409 PRICE_MISMATCH` and nothing is charged. Left out, the current price is charged. Ignored for a pool-backed sub-order, where GB is drawn from the pool instead."
           }
         }
       },
@@ -9530,6 +10256,599 @@
           }
         }
       },
+      "PremiumEsimId": {
+        "type": "string",
+        "pattern": "^pes_[A-Za-z0-9-]{1,64}$",
+        "description": "Opaque Premium eSIM identifier.",
+        "example": "pes_6f1c2a4e-8b3d-4e7a-9c15-2d4b8e0f7a31"
+      },
+      "PremiumEsimPlanType": {
+        "type": "string",
+        "enum": [
+          "data",
+          "calls_data"
+        ],
+        "description": "- `data`: unlimited data and phone numbers that receive SMS.\n- `calls_data`: the same, and the numbers also make and receive calls.\n"
+      },
+      "PremiumEsimTermMonths": {
+        "type": "integer",
+        "enum": [
+          1,
+          6,
+          12
+        ],
+        "description": "Length of a term in months. One payment per term."
+      },
+      "PremiumEsimPlan": {
+        "type": "object",
+        "required": [
+          "plan_type",
+          "months",
+          "price_cents",
+          "currency",
+          "numbers_included",
+          "available"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "plan_type": {
+            "$ref": "#/components/schemas/PremiumEsimPlanType"
+          },
+          "months": {
+            "$ref": "#/components/schemas/PremiumEsimTermMonths"
+          },
+          "price_cents": {
+            "type": "integer",
+            "description": "What this account pays for one term of the plan, in USD cents.",
+            "example": 14900
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD"
+            ]
+          },
+          "numbers_included": {
+            "type": "integer",
+            "enum": [
+              1,
+              3,
+              5
+            ],
+            "description": "Phone numbers the eSIM can hold at one time on this term."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "Whether the plan can be bought right now."
+          }
+        }
+      },
+      "PremiumEsimNumberCountry": {
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "ISO-3166-1 alpha-2 country code (uppercase).",
+            "example": "GB"
+          },
+          "name": {
+            "type": "string",
+            "example": "United Kingdom"
+          }
+        }
+      },
+      "PremiumEsimPlansEnvelope": {
+        "type": "object",
+        "required": [
+          "success",
+          "data"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "plans",
+              "number_countries"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "plans": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PremiumEsimPlan"
+                },
+                "description": "The six plans, `data` first, shortest term first within a plan type."
+              },
+              "number_countries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PremiumEsimNumberCountry"
+                },
+                "description": "Countries the first number can be picked in at purchase."
+              }
+            }
+          }
+        }
+      },
+      "PremiumEsim": {
+        "type": "object",
+        "required": [
+          "id",
+          "display_id",
+          "plan_type",
+          "term_months",
+          "status",
+          "term_ends_at",
+          "renewal_pending",
+          "install_code_shown",
+          "created_at",
+          "renewal_options",
+          "currency",
+          "auto_renew"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/PremiumEsimId"
+          },
+          "display_id": {
+            "type": "string",
+            "description": "The short id shown for this eSIM in the dashboard and in emails.",
+            "example": "ESIM3R8X1K"
+          },
+          "plan_type": {
+            "$ref": "#/components/schemas/PremiumEsimPlanType"
+          },
+          "term_months": {
+            "$ref": "#/components/schemas/PremiumEsimTermMonths"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "setting_up",
+              "active",
+              "ended",
+              "closed"
+            ],
+            "description": "- `setting_up`: the purchase is charged and is being confirmed. No install code or numbers yet.\n- `active`: a term is running.\n- `ended`: the term is over. It can still be renewed.\n- `closed`: it can no longer be renewed or managed. Contact support.\n"
+          },
+          "term_ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the paid time ends. Null while `setting_up`."
+          },
+          "renewal_pending": {
+            "type": "boolean",
+            "description": "A renewal is charged and is being confirmed. Another renewal waits for it."
+          },
+          "install_code_shown": {
+            "type": "boolean",
+            "description": "The install code has been shown at least once."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the eSIM was bought."
+          },
+          "renewal_options": {
+            "type": "array",
+            "description": "What renewing costs this account for each term it can be renewed\nfor: the current term length or a longer one, same plan type.\n",
+            "items": {
+              "type": "object",
+              "required": [
+                "months",
+                "price_cents"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "months": {
+                  "$ref": "#/components/schemas/PremiumEsimTermMonths"
+                },
+                "price_cents": {
+                  "type": "integer",
+                  "example": 14900
+                }
+              }
+            }
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD"
+            ],
+            "description": "The currency of every amount on this eSIM (`renewal_options[].price_cents`, `auto_renew.cap_cents`)."
+          },
+          "auto_renew": {
+            "type": "object",
+            "required": [
+              "enabled",
+              "cap_cents",
+              "renews_at",
+              "off_reason",
+              "above_cap"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "description": "Auto-renew is on. It renews the same term length 24 hours before the term ends."
+              },
+              "cap_cents": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "The most an automatic renewal may charge, agreed when auto-renew was turned on. Null when it never was.",
+                "example": 14900
+              },
+              "renews_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the next automatic renewal runs. Null when none will run on its own."
+              },
+              "off_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "price",
+                  "ended",
+                  "unavailable",
+                  "admin",
+                  null
+                ],
+                "description": "Why auto-renew was turned off for you; null while it is on or\nafter you turned it off yourself.\n- `price`: the renewal price rose above `cap_cents`.\n- `ended`: the term ended without a renewal.\n- `unavailable`: renewing failed.\n- `admin`: support turned it off.\n"
+              },
+              "above_cap": {
+                "type": "boolean",
+                "description": "Auto-renew is on, but the current term's renewal price is above\n`cap_cents` (after a renewal to a longer term), so it will not\nrenew on its own.\n"
+              }
+            }
+          }
+        }
+      },
+      "PremiumEsimPurchaseBody": {
+        "type": "object",
+        "required": [
+          "plan_type",
+          "months",
+          "number_country"
+        ],
+        "properties": {
+          "plan_type": {
+            "$ref": "#/components/schemas/PremiumEsimPlanType"
+          },
+          "months": {
+            "$ref": "#/components/schemas/PremiumEsimTermMonths"
+          },
+          "number_country": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$",
+            "description": "Where the first number is, one of `number_countries` of `GET /v1/premium_esim_plans` (any case). The number itself is assigned.",
+            "example": "GB"
+          },
+          "max_price_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional ceiling. Left out, the account's price now is charged;\nsent, a price above it returns `409 PRICE_OVER_CAP` and nothing\nis charged.\n",
+            "example": 99900
+          },
+          "auto_renew": {
+            "type": "boolean",
+            "default": false,
+            "description": "Turn auto-renew on with the purchase, capped at the price charged.\nRefused for app connections (`403 PERMISSION_DENIED`).\n"
+          }
+        }
+      },
+      "PremiumEsimRenewBody": {
+        "type": "object",
+        "required": [
+          "months"
+        ],
+        "properties": {
+          "months": {
+            "$ref": "#/components/schemas/PremiumEsimTermMonths"
+          },
+          "max_price_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional ceiling. Left out, the account's price now is charged;\nsent, a price above it returns `409 PRICE_OVER_CAP` and nothing\nis charged.\n",
+            "example": 99900
+          }
+        }
+      },
+      "PremiumEsimAutoRenewBody": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "`true` turns auto-renew on (Buy access), `false` turns it off (Manage access)."
+          },
+          "max_price_cents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "Turning it on only: refuse a renewal price (the cap) above this,\nwith `409 PRICE_OVER_CAP`. Left out, the account's price now\nbecomes the cap.\n",
+            "example": 99900
+          }
+        }
+      },
+      "PremiumEsimEnvelope": {
+        "type": "object",
+        "required": [
+          "success",
+          "data"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "premium_esim"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "premium_esim": {
+                "$ref": "#/components/schemas/PremiumEsim"
+              }
+            }
+          }
+        }
+      },
+      "PremiumEsimListEnvelope": {
+        "type": "object",
+        "required": [
+          "success",
+          "data"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "premium_esims",
+              "next_cursor"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "premium_esims": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PremiumEsim"
+                },
+                "description": "Page of Premium eSIMs, newest purchase first."
+              },
+              "next_cursor": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Pass as `cursor` in the next request to advance the page. Null on the last page."
+              }
+            }
+          }
+        }
+      },
+      "PremiumInstall": {
+        "type": "object",
+        "required": [
+          "lpa",
+          "smdp_address",
+          "activation_code"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "lpa": {
+            "type": "string",
+            "description": "The whole activation string, exactly as read:\n`LPA:1$<smdp_address>$<activation_code>`, possibly with further\n`$`-separated parts. It is the text behind the install QR code:\ndraw your own QR code from it, or pass it to a phone that installs\nfrom text. Always use this field to install.\n",
+            "example": "LPA:1$rsp.example.com$A1B2C3D4E5F6"
+          },
+          "smdp_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The server address the eSIM profile is downloaded from: the second\npart of `lpa`. A convenience that can be null when `lpa` does not\nhave that shape.\n",
+            "example": "rsp.example.com"
+          },
+          "activation_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The code that selects the eSIM profile on that server: the third\npart of `lpa`. A convenience that can be null when `lpa` does not\nhave that shape.\n",
+            "example": "A1B2C3D4E5F6"
+          }
+        }
+      },
+      "PremiumInstallEnvelope": {
+        "type": "object",
+        "required": [
+          "success",
+          "data"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "install"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "install": {
+                "$ref": "#/components/schemas/PremiumInstall"
+              }
+            }
+          }
+        }
+      },
+      "PremiumNumbers": {
+        "type": "object",
+        "required": [
+          "numbers",
+          "allowance",
+          "one_time_call"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "numbers": {
+            "type": "array",
+            "description": "The phone numbers on the eSIM now. Empty when it has none.",
+            "items": {
+              "type": "object",
+              "required": [
+                "number",
+                "country",
+                "capability",
+                "caller_id"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "number": {
+                  "type": "string",
+                  "description": "The number in E.164 format.",
+                  "example": "+447700900123"
+                },
+                "country": {
+                  "type": "string",
+                  "description": "ISO-3166-1 alpha-2 country code (uppercase).",
+                  "example": "GB"
+                },
+                "capability": {
+                  "type": "string",
+                  "enum": [
+                    "calls_sms",
+                    "sms"
+                  ],
+                  "description": "- `calls_sms`: the number makes and receives calls and receives SMS (Calls & Data).\n- `sms`: the number receives SMS (every number on a Data eSIM).\n"
+                },
+                "caller_id": {
+                  "type": "boolean",
+                  "description": "The number shown on outgoing calls (Calls & Data). Always `false` on Data."
+                }
+              }
+            }
+          },
+          "allowance": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "How many numbers this term allows. Null while no term is active (an `ended` eSIM).",
+            "required": [
+              "in_use",
+              "allowed",
+              "additions_left"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "in_use": {
+                "type": "integer",
+                "description": "Numbers on the eSIM now."
+              },
+              "allowed": {
+                "type": "integer",
+                "description": "Numbers the eSIM can hold at one time on this term."
+              },
+              "additions_left": {
+                "type": "integer",
+                "description": "How many more numbers can be added in this term."
+              }
+            }
+          },
+          "one_time_call": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The One-Time Call setting. Null on a Data eSIM.",
+            "required": [
+              "on",
+              "locked"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "on": {
+                "type": "boolean",
+                "description": "One-Time Call is on."
+              },
+              "locked": {
+                "type": "boolean",
+                "description": "It cannot be switched right now. Switching it is done in the dashboard."
+              }
+            }
+          }
+        }
+      },
+      "PremiumNumbersEnvelope": {
+        "type": "object",
+        "required": [
+          "success",
+          "data"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "numbers"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "numbers": {
+                "$ref": "#/components/schemas/PremiumNumbers"
+              }
+            }
+          }
+        }
+      },
       "DepositCoinId": {
         "type": "string",
         "enum": [
@@ -9878,6 +11197,7 @@
           "USAGE_UNAVAILABLE",
           "ESIM_GONE",
           "ESIM_NOT_ACTIVE",
+          "RENEWAL_IN_PROGRESS",
           "DEPOSIT_LIMIT_REACHED"
         ]
       },
@@ -12239,6 +13559,36 @@
                 "code": "ESIM_NOT_ACTIVE",
                 "message": "eSIM is not in an active state.",
                 "docs_url": "https://dashboard.voidmob.com/developers/docs?doc=errors#esim_not_active",
+                "request_id": "req_01HXYZ123456789ABCDEFG"
+              }
+            }
+          }
+        }
+      },
+      "RENEWAL_IN_PROGRESS": {
+        "description": "409 - Another renewal of this eSIM is being confirmed. Nothing was charged.",
+        "headers": {
+          "X-RateLimit-Limit": {
+            "$ref": "#/components/headers/X-RateLimit-Limit"
+          },
+          "X-RateLimit-Remaining": {
+            "$ref": "#/components/headers/X-RateLimit-Remaining"
+          },
+          "X-RateLimit-Reset": {
+            "$ref": "#/components/headers/X-RateLimit-Reset"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "success": false,
+              "error": {
+                "code": "RENEWAL_IN_PROGRESS",
+                "message": "Another renewal of this eSIM is being confirmed. Nothing was charged.",
+                "docs_url": "https://dashboard.voidmob.com/developers/docs?doc=errors#renewal_in_progress",
                 "request_id": "req_01HXYZ123456789ABCDEFG"
               }
             }

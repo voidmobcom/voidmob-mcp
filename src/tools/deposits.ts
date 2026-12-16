@@ -259,16 +259,16 @@ export function registerDepositTools(server: McpServer, ctx: ToolContext) {
     level: "manage",
     title: "Add funds with a crypto deposit",
     description:
-      "Create a deposit to add funds to the prepaid balance with crypto. Returns the exact amount to send, the network, the address and the deadline, " +
-      "plus the payment window in the VoidMob dashboard where the user can check the address. " +
-      "Payment comes from a crypto wallet: the user's, or their own automation's. The balance goes up once the payment confirms, and any extra is credited too. " +
-      "It spends nothing, so it needs no purchase approval, but ask the user which coin and how much unless they said. " +
-      "Keep at most one open deposit: check get_deposit first and reuse one that still takes payments. " +
+      "Create a crypto deposit to add funds to the prepaid balance. Returns the exact amount, network, address and deadline, " +
+      "and the dashboard payment window where the user can check the address. " +
+      "Paid from the user's (or their automation's) crypto wallet; the balance goes up once the payment confirms, any extra included. " +
+      "It spends nothing (no purchase approval), but ask which coin and how much unless the user said. " +
+      "Keep at most one open deposit: reuse one from get_deposit that still takes payments. " +
       "After a purchase is refused for a low balance, offer a deposit rather than creating one.",
     inputSchema: {
       coin: z.string().min(2).max(40).describe("Coin id from get_deposit (e.g. 'ltc', 'btc', 'usdt_trc20')"),
       amount_cents: z.number().int().min(1).max(1_000_000).describe(
-        "Amount to add in US cents (2000 = $20.00). Each coin has a minimum (get_deposit lists them).",
+        "US cents (2000 = $20.00); each coin has a minimum (get_deposit)",
       ),
     },
     outputSchema: DepositOutput,
@@ -281,11 +281,11 @@ export function registerDepositTools(server: McpServer, ctx: ToolContext) {
     level: "view",
     title: "Deposit status and coins",
     description:
-      "With deposit_id: one deposit's status (awaiting_payment, confirming, underpaid, credited, expired), where and how much to pay, " +
-      "how much more to send to complete an underpaid deposit, and what was credited. " +
-      `Without it: the coins you can deposit with their minimum and maximum, and the ${NEWEST_DEPOSITS} newest deposits, so an open one can be reused instead of creating another.`,
+      "With deposit_id: its status (awaiting_payment, confirming, underpaid, credited, expired), where and how much to pay, " +
+      "what is still missing if underpaid, and what was credited. " +
+      `Without: the coins with their minimum and maximum, and the ${NEWEST_DEPOSITS} newest deposits, so an open one can be reused.`,
     inputSchema: {
-      deposit_id: DepositId.optional().describe("A dep_... id; leave out to list the coins and the newest deposits"),
+      deposit_id: DepositId.optional().describe("dep_... id; omit to list the coins and newest deposits"),
     },
     outputSchema: GetDepositOutput,
     annotations: READ_ONLY,

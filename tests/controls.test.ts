@@ -88,6 +88,29 @@ describe("isDefinitelyNotCharged", () => {
     expect(isDefinitelyNotCharged(post(409, "IDEMPOTENCY_REPLAY_IN_FLIGHT"))).toBe(false);
     expect(isDefinitelyNotCharged(new Error("bug"))).toBe(false);
   });
+
+  it("an error after a write attempt that got no answer is never proof of no charge", () => {
+    const after = (status: number, code: string, details?: Record<string, unknown>) =>
+      new HttpError(status, code, "r", details, "x", { method: "POST", afterUncertain: true });
+    expect(isDefinitelyNotCharged(after(429, "RATE_LIMITED"))).toBe(false);
+    expect(isDefinitelyNotCharged(after(402, "INSUFFICIENT_BALANCE"))).toBe(false);
+    expect(isDefinitelyNotCharged(after(503, "SERVICE_UNAVAILABLE", { reason: "price_changed" }))).toBe(false);
+  });
+
+  it("a 503 whose reason is price_changed charged nothing; any other 503 SERVICE_UNAVAILABLE still counts", () => {
+    expect(isDefinitelyNotCharged(new HttpError(503, "SERVICE_UNAVAILABLE", "r", { reason: "price_changed" }, "x", { method: "POST" }))).toBe(true);
+    expect(isDefinitelyNotCharged(post(503, "SERVICE_UNAVAILABLE"))).toBe(false);
+  });
+
+  it("the guard keeps the full price counted after an uncertain retry, and gives it back on price_changed", async () => {
+    const guard = new SpendGuard({ maxOrderCents: null, budgetCents: 100_000 });
+    const lost = new HttpError(429, "RATE_LIMITED", "r", undefined, "x", { method: "POST", afterUncertain: true });
+    await expect(guard.run(14_900, async () => { throw lost; })).rejects.toBe(lost);
+    expect(guard.countedCents).toBe(14_900);
+    const changed = new HttpError(503, "SERVICE_UNAVAILABLE", "r", { reason: "price_changed" }, "x", { method: "POST" });
+    await expect(guard.run(14_900, async () => { throw changed; })).rejects.toBe(changed);
+    expect(guard.countedCents).toBe(14_900);
+  });
 });
 
 describe("owner controls from the environment", () => {

@@ -102,6 +102,36 @@ describe("mapApiError", () => {
     expect(geo).not.toMatch(/flex|carriers\?/i);
   });
 
+  it("RENEWAL_IN_PROGRESS: nothing charged, check get_esim_status before renewing again", () => {
+    const err = new HttpError(409, "RENEWAL_IN_PROGRESS", "req_r", undefined, "Another renewal of this eSIM is being confirmed.", { method: "POST" });
+    const text = mapApiError(err);
+    expect(text).toContain("nothing was charged");
+    expect(text).toContain("get_esim_status");
+    expect(text).toContain("renewal_pending");
+    expect(text).toContain("(request_id: req_r)");
+  });
+
+  it("after a lost first attempt, the retry's refusal reads as uncertain: check before buying again", () => {
+    const err = new HttpError(429, "RATE_LIMITED", "req_b", undefined, "Too many purchase attempts.", { method: "POST", afterUncertain: true, retryAfterSeconds: 40 });
+    const text = mapApiError(err);
+    expect(text).toContain("The first attempt got no answer and the retry came back RATE_LIMITED");
+    expect(text).toContain("a purchase may already be charged");
+    expect(text).toContain("only buy again once you have confirmed nothing was bought");
+    expect(text).toContain("(request_id: req_b)");
+    // An in-flight replay already says it may complete, with its wait.
+    const inFlight = mapApiError(new HttpError(409, "IDEMPOTENCY_REPLAY_IN_FLIGHT", "r", undefined, "x", { method: "POST", afterUncertain: true, retryAfterSeconds: 5 }));
+    expect(inFlight).toContain("may still complete");
+    expect(inFlight).toContain("wait 5s");
+  });
+
+  it("SERVICE_UNAVAILABLE with reason price_changed: nothing charged, quote again; without it the API's message", () => {
+    const changed = mapApiError(new HttpError(503, "SERVICE_UNAVAILABLE", "req_p", { reason: "price_changed" }, "The price changed.", { method: "POST" }));
+    expect(changed).toContain("nothing was charged or changed");
+    expect(changed).toContain("max_price_cents");
+    expect(changed).toContain("(request_id: req_p)");
+    expect(mapApiError(new HttpError(503, "SERVICE_UNAVAILABLE", "r", undefined, "Try later.", { method: "POST" }))).toBe("Try later. (request_id: r)");
+  });
+
   it("CANCEL_NOT_ALLOWED explains the SMS cancel rules and the automatic refund", () => {
     const text = mapApiError(new HttpError(409, "CANCEL_NOT_ALLOWED", "r"));
     expect(text).toContain("60 minutes");

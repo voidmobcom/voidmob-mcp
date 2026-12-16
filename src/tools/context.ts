@@ -91,7 +91,7 @@ export function toolContext(http: HttpClient, controls: Partial<OwnerControls> =
 /** Said on the hosted bare /sandbox, where every call starts from fresh demo data. */
 export function statelessSandboxNote(playgroundUrl: string): string {
   return (
-    `This sandbox keeps no state between calls: every call starts from fresh demo data, so an order made in one call is gone in the next. ` +
+    `This sandbox keeps no state between calls: each call starts from fresh demo data. ` +
     `For a playground that keeps its state, connect to ${playgroundUrl} instead (any id of 16 or more letters, digits, - or _).`
   );
 }
@@ -104,7 +104,7 @@ export function levelSetAt(ctx: ToolContext): string {
 }
 
 export interface ToolSpec {
-  /** "core" tools (account, deposits, orders, geo) are always registered. */
+  /** "core" tools (account, deposits, orders) are always registered. */
   group: Toolset | "core" | Toolset[];
   /**
    * The highest level any API call the tool can make needs. A tool is not
