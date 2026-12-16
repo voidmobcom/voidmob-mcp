@@ -4,8 +4,8 @@
   "name": "voidmob-mcp",
   "display_name": "VoidMob",
   "version": "2.3.0",
-  "description": "Non-VoIP SMS verification numbers, dedicated numbers, travel eSIMs and 4G/5G mobile proxies, paid from a prepaid VoidMob balance.",
-  "long_description": "Lets Claude search, price and buy VoidMob services from your prepaid USD balance: US and UK non-VoIP numbers for SMS verification codes (refunded automatically when no SMS arrives), long-term rentals, keeping a verified number for 30 days, private dedicated numbers, eSIM data plans for travel, and shared or dedicated 4G/5G mobile proxies with HTTP and SOCKS5 access.\n\nEvery purchase needs the price Claude showed you (max_price_cents), so nothing is bought at a price you did not see. Optional safety settings: read-only mode, a per-order limit, a spending budget for each session and a \"buy without asking\" mode (which needs a limit). Turn on sandbox mode to try every flow with mock data and no key.\n\nCreate an API key at https://dashboard.voidmob.com/developers/api-keys and fund the balance with crypto in the dashboard. Claude can also create a deposit and get the address; payment comes from a crypto wallet: yours, or your own automation's.",
+  "description": "Non-VoIP SMS verification numbers, dedicated numbers, 4G/5G mobile proxies, travel eSIMs and Premium eSIM lines, paid from a prepaid VoidMob balance.",
+  "long_description": "Lets Claude search, price and buy VoidMob services from your prepaid USD balance: US and UK non-VoIP numbers for SMS verification codes (refunded automatically when no SMS arrives), long-term rentals, keeping a verified number for 30 days, private dedicated numbers, eSIM data plans for travel, Premium eSIMs (one long-term line with unlimited data and real phone numbers, for 1, 6 or 12 months), and shared or dedicated 4G/5G mobile proxies with HTTP and SOCKS5 access.\n\nEvery purchase needs the price Claude showed you (max_price_cents), so nothing is bought at a price you did not see, and buying or renewing a Premium eSIM always asks you first. Optional safety settings: read-only mode, a per-order limit, a spending budget for each session and a \"buy without asking\" mode (which needs a limit). Turn on sandbox mode to try every flow with mock data and no key.\n\nCreate an API key at https://dashboard.voidmob.com/developers/api-keys and fund the balance with crypto in the dashboard. Claude can also create a deposit and get the address; payment comes from a crypto wallet: yours, or your own automation's.",
   "author": {
     "name": "VoidMob",
     "url": "https://voidmob.com"
@@ -78,7 +78,7 @@
     },
     {
       "name": "toggle_auto_renew",
-      "description": "Set auto-renew on a rental, number or proxy"
+      "description": "Set auto-renew on a rental, number, proxy or Premium eSIM"
     },
     {
       "name": "search_dedicated_countries",
@@ -103,6 +103,18 @@
     {
       "name": "topup_esim",
       "description": "Browse or buy eSIM top-ups"
+    },
+    {
+      "name": "purchase_premium_esim",
+      "description": "Buy a Premium eSIM"
+    },
+    {
+      "name": "renew_premium_esim",
+      "description": "Renew a Premium eSIM"
+    },
+    {
+      "name": "get_premium_install_code",
+      "description": "Premium eSIM install code and QR"
     },
     {
       "name": "search_proxies",
@@ -133,16 +145,8 @@
       "description": "Reset proxy gateway or list password"
     },
     {
-      "name": "create_proxy_list",
-      "description": "Create proxy list"
-    },
-    {
-      "name": "update_proxy_list",
-      "description": "Update proxy list"
-    },
-    {
-      "name": "delete_proxy_list",
-      "description": "Delete proxy list"
+      "name": "manage_proxy_list",
+      "description": "Create, update or delete a proxy list"
     },
     {
       "name": "get_geo",
@@ -162,6 +166,7 @@
     "non-voip",
     "esim",
     "travel-esim",
+    "premium-esim",
     "mobile-proxy",
     "4g-proxy",
     "socks5",

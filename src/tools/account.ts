@@ -97,13 +97,12 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext) {
     level: "view",
     title: "Account balance",
     description:
-      "Get the authenticated account: id, prepaid USD balance and the link to add funds, this API key's or app connection's permission level, " +
-      "spending limits (per order and per rolling 24 hours), spend in the last 24 hours and auto-mode, per-endpoint-group rate limits, " +
-      "plus any limits the owner set on this server. " +
-      "Use it before buying to confirm sufficient funds, and after an uncertain purchase result to see whether a charge landed. " +
+      "The account: id, prepaid USD balance and the link to add funds, this API key's or app connection's permission level and spending limits " +
+      "(per order, per rolling 24 hours and spent so far), auto-mode, rate limits and any limits the owner set on this server. " +
+      "Check it before buying, and after an uncertain purchase result to see whether a charge landed. " +
       (levelAllows(ctx.level, "manage")
-        ? "The balance is topped up with crypto: create_deposit gives an address to pay, or the user pays in the dashboard."
-        : "The balance is topped up with crypto in the dashboard by the account owner."),
+        ? "Top up with crypto: create_deposit gives an address to pay, or the user pays in the dashboard."
+        : "The account owner tops up with crypto in the dashboard."),
     inputSchema: {},
     outputSchema: GetAccountOutput,
     annotations: READ_ONLY,

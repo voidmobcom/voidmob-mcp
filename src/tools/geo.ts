@@ -67,7 +67,7 @@ export const getGeoHandler = (ctx: ToolContext) =>
           lines.push(
             ``,
             `A shared proxy's gateway targets a whole region: add _c_${country}_sd_<sd_id> to its username (get_proxy_status shows the gateway). ` +
-              `Lists take the region by name (create_proxy_list region).`,
+              `Lists take the region by name (manage_proxy_list region).`,
           );
         }
         return structuredOk(lines.join("\n"), { [kind.key]: items });
@@ -78,15 +78,15 @@ export const getGeoHandler = (ctx: ToolContext) =>
 
 export function registerGeoTools(server: McpServer, ctx: ToolContext) {
   defineTool(server, ctx, "get_geo", {
-    group: "core",
+    group: "proxy",
     level: "view",
     title: "Proxy geo targets",
     description:
-      "Cascading geo discovery for shared-proxy list targeting (create_proxy_list, update_proxy_list). No params -> countries; " +
-      "country=US -> regions (each with its sd_id, which targets the whole region on a shared proxy's gateway: _c_US_sd_<sd_id> in the username); " +
-      "country=US + region=California -> cities; + city='Los Angeles' -> ISPs. Each row shows available nodes.",
+      "Cascading geo lookup for shared-proxy targeting (manage_proxy_list). No params -> countries; " +
+      "country=US -> regions, each with an sd_id (_c_US_sd_<sd_id> in a gateway username targets the whole region); " +
+      "+ region=California -> cities; + city='Los Angeles' -> ISPs. Each row shows available nodes.",
     inputSchema: {
-      country: z.string().optional().describe("ISO 3166-1 alpha-2 (e.g., US)"),
+      country: z.string().optional().describe("2-letter code (e.g. US)"),
       region: z.string().optional(),
       city: z.string().optional(),
     },

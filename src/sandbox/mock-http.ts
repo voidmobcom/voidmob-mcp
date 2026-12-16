@@ -12,6 +12,11 @@ import type {
   EsimProduct,
   Esim,
   EsimUsage,
+  PremiumEsim,
+  PremiumEsimPlan,
+  PremiumInstall,
+  PremiumNumberCountry,
+  PremiumNumbers,
   Proxy,
   ProxyList,
   ProxyPlan,
@@ -144,6 +149,29 @@ const esimBasePlan = (esim: Esim, esims: Map<string, Esim>): EsimProduct | undef
   return ESIM_PRODUCTS.find((p) => p.id === base.product_id);
 };
 
+// Premium eSIMs: six plans (Data and Calls & Data, 1, 6 or 12 months) at the
+// account's prices, and the countries the first number can be picked in.
+const PREMIUM_PLANS: PremiumEsimPlan[] = [
+  { plan_type: "data", months: 1, price_cents: 14900, currency: "USD", numbers_included: 1, available: true },
+  { plan_type: "data", months: 6, price_cents: 74900, currency: "USD", numbers_included: 3, available: true },
+  { plan_type: "data", months: 12, price_cents: 119900, currency: "USD", numbers_included: 5, available: true },
+  { plan_type: "calls_data", months: 1, price_cents: 22900, currency: "USD", numbers_included: 1, available: true },
+  { plan_type: "calls_data", months: 6, price_cents: 99900, currency: "USD", numbers_included: 3, available: true },
+  { plan_type: "calls_data", months: 12, price_cents: 169900, currency: "USD", numbers_included: 5, available: true },
+];
+const PREMIUM_NUMBER_COUNTRIES: PremiumNumberCountry[] = [
+  { code: "BR", name: "Brazil" },
+  { code: "IL", name: "Israel" },
+  { code: "GB", name: "United Kingdom" },
+  { code: "US", name: "United States" },
+];
+const PREMIUM_DIAL: Record<string, string> = { BR: "+55", IL: "+972", US: "+1" };
+const premiumPhone = (country: string): string => (country === "GB" ? ukPhone() : phone(PREMIUM_DIAL[country]));
+const premiumPlan = (planType: unknown, months: unknown): PremiumEsimPlan | undefined =>
+  PREMIUM_PLANS.find((p) => p.plan_type === planType && p.months === months);
+// A term is counted as 30 days a month here.
+const premiumTermMs = (months: number): number => months * 30 * DAY;
+
 const PROXY_PLANS: ProxyPlan[] = [
   { id: "plan_US5GB30D", name: "US Mobile 5GB", type: "shared", country: "US", country_name: "United States", data_gb: 5, duration_days: 30, period: "monthly", quoted_price_cents: 1800, available: true },
   { id: "plan_US10GB30D", name: "US Mobile 10GB", type: "shared", country: "US", country_name: "United States", data_gb: 10, duration_days: 30, period: "monthly", quoted_price_cents: 3000, available: true },
@@ -212,12 +240,22 @@ export const SANDBOX_MAX_ORDERS_PER_TYPE = 200;
 export const SANDBOX_MAX_MESSAGES = 20;
 export const SANDBOX_MAX_LISTS = 100;
 
+/** A Premium eSIM with what the sandbox keeps beside the API shape. */
+interface PremiumRecord {
+  esim: PremiumEsim;
+  number: PremiumNumbers["numbers"][number];
+  install: PremiumInstall;
+  // A renewal charged and still being confirmed: its term, and when it was placed.
+  renewal: { months: 1 | 6 | 12; atMs: number } | null;
+}
+
 class Store {
   balanceCents = START_BALANCE_CENTS;
   verifications = new Map<string, Verification>();
   messages = new Map<string, VerificationMessage[]>(); // verification id -> SMS, newest first
   rentals = new Map<string, Rental>();
   esims = new Map<string, Esim>();
+  premiumEsims = new Map<string, PremiumRecord>();
   proxies = new Map<string, Proxy>();
   dedicateds = new Map<string, DedicatedNumber>();
   // A deposit and how many times it has been read: the first read sees the
@@ -366,6 +404,35 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
       d.messages = [{ id: uid("msg_"), code, text: `Your verification code is ${code}`, received_at: iso() }];
     }
     return d;
+  };
+
+  // A Premium purchase answers setting_up and turns active once ready; a
+  // renewal answers renewal_pending and lands (the term end moves) once ready.
+  // The renewal options and the auto-renew date follow the term.
+  const settlePremium = (rec: PremiumRecord): PremiumEsim => {
+    const e = rec.esim;
+    if (e.status === "setting_up" && isReady(e.id)) {
+      e.status = "active";
+      e.term_ends_at = iso(premiumTermMs(e.term_months));
+    }
+    if (rec.renewal && Date.now() - rec.renewal.atMs >= READY_AFTER_MS) {
+      const from = Math.max(Date.parse(e.term_ends_at ?? iso()), Date.now());
+      e.term_ends_at = new Date(from + premiumTermMs(rec.renewal.months)).toISOString();
+      e.term_months = rec.renewal.months;
+      e.status = "active";
+      e.renewal_pending = false;
+      rec.renewal = null;
+    }
+    e.renewal_options = PREMIUM_PLANS
+      .filter((p) => p.plan_type === e.plan_type && p.months >= e.term_months)
+      .map((p) => ({ months: p.months, price_cents: p.price_cents }));
+    const renewalPrice = premiumPlan(e.plan_type, e.term_months)?.price_cents ?? 0;
+    const on = e.auto_renew.enabled;
+    e.auto_renew.above_cap = on && e.auto_renew.cap_cents !== null && renewalPrice > e.auto_renew.cap_cents;
+    e.auto_renew.renews_at = on && e.status === "active" && e.term_ends_at && !e.auto_renew.above_cap
+      ? new Date(Date.parse(e.term_ends_at) - DAY).toISOString()
+      : null;
+    return e;
   };
 
   function route(method: string, rawPath: string, query: URLSearchParams, opts: HttpRequestOpts): HttpResponse {
@@ -857,6 +924,126 @@ export function createSandboxHttpClient(options: SandboxOptions = {}): HttpClien
         };
         db.add(db.esims, id, topup);
         return ok({ esim: topup }, 201);
+      }
+    }
+
+    // ── Premium eSIMs ──
+    if (rawPath === "/v1/premium_esim_plans" && method === "GET") {
+      return ok({ plans: PREMIUM_PLANS, number_countries: PREMIUM_NUMBER_COUNTRIES });
+    }
+    if (rawPath === "/v1/premium_esims" && method === "GET") {
+      // Newest purchase first.
+      const all = [...db.premiumEsims.values()].reverse().map(settlePremium);
+      const { page, nextCursor } = paginate(all, query, 50);
+      return ok({ premium_esims: page, next_cursor: nextCursor });
+    }
+    if (rawPath === "/v1/premium_esims" && method === "POST") {
+      if (!opts.idempotencyKey) return fail(400, "VALIDATION_ERROR", "An Idempotency-Key header is required.");
+      const plan = premiumPlan(body.plan_type, body.months);
+      if (!plan) return fail(400, "VALIDATION_ERROR", "plan_type must be data or calls_data, and months 1, 6 or 12.");
+      const country = typeof body.number_country === "string" ? body.number_country.toUpperCase() : "";
+      if (!PREMIUM_NUMBER_COUNTRIES.some((c) => c.code === country)) {
+        return fail(400, "VALIDATION_ERROR", `number_country must be one of ${PREMIUM_NUMBER_COUNTRIES.map((c) => c.code).join(", ")}.`);
+      }
+      if (body.max_price_cents != null && plan.price_cents > Number(body.max_price_cents)) {
+        return fail(409, "PRICE_OVER_CAP", "Current price exceeds the supplied max_price_cents.", {
+          max_price_cents: Number(body.max_price_cents),
+          available_price_cents: plan.price_cents,
+        });
+      }
+      const paid = charge(plan.price_cents);
+      if (paid) return paid;
+      const id = `pes_${randomUUID()}`;
+      const autoRenew = body.auto_renew === true;
+      const code = `K2-${alnum(6).toUpperCase()}-${alnum(6).toUpperCase()}`;
+      const rec: PremiumRecord = {
+        esim: {
+          id,
+          display_id: `ESIM${Array.from({ length: 6 }, () => ORDER_CHARS[rnd(0, ORDER_CHARS.length - 1)]).join("")}`,
+          plan_type: plan.plan_type,
+          term_months: plan.months,
+          status: "setting_up",
+          term_ends_at: null,
+          renewal_pending: false,
+          install_code_shown: false,
+          created_at: iso(),
+          currency: "USD",
+          renewal_options: [],
+          auto_renew: { enabled: autoRenew, cap_cents: autoRenew ? plan.price_cents : null, renews_at: null, off_reason: null, above_cap: false },
+        },
+        number: { number: premiumPhone(country), country, capability: plan.plan_type === "calls_data" ? "calls_sms" : "sms", caller_id: plan.plan_type === "calls_data" },
+        install: { lpa: `LPA:1$smdp.voidmob.com$${code}`, smdp_address: "smdp.voidmob.com", activation_code: code },
+        renewal: null,
+      };
+      db.add(db.premiumEsims, id, rec);
+      db.createdAtMs.set(id, Date.now());
+      return ok({ premium_esim: settlePremium(rec) }, 202);
+    }
+    if (seg[1] === "premium_esims" && seg[2]) {
+      const rec = db.premiumEsims.get(seg[2]);
+      if (!rec) return fail(404, "ESIM_NOT_FOUND", "Premium eSIM not found.");
+      const e = settlePremium(rec);
+      const gone = () => fail(410, "ESIM_GONE", "This eSIM can no longer be managed. Contact support.");
+      if (method === "GET" && !seg[3]) return ok({ premium_esim: e });
+      if (method === "POST" && seg[3] === "renew") {
+        if (!opts.idempotencyKey) return fail(400, "VALIDATION_ERROR", "An Idempotency-Key header is required.");
+        if (e.status === "closed") return gone();
+        if (e.status === "setting_up") return fail(422, "ESIM_NOT_ACTIVE", "This eSIM is still being set up.");
+        if (e.renewal_pending) return fail(409, "RENEWAL_IN_PROGRESS", "Another renewal of this eSIM is being confirmed.");
+        const plan = premiumPlan(e.plan_type, body.months);
+        if (!plan || plan.months < e.term_months) {
+          return fail(400, "VALIDATION_ERROR", `months must be ${e.term_months} or a longer term (1, 6 or 12).`);
+        }
+        if (body.max_price_cents != null && plan.price_cents > Number(body.max_price_cents)) {
+          return fail(409, "PRICE_OVER_CAP", "Current price exceeds the supplied max_price_cents.", {
+            max_price_cents: Number(body.max_price_cents),
+            available_price_cents: plan.price_cents,
+          });
+        }
+        const paid = charge(plan.price_cents);
+        if (paid) return paid;
+        e.renewal_pending = true;
+        rec.renewal = { months: plan.months, atMs: Date.now() };
+        return ok({ premium_esim: settlePremium(rec) }, 202);
+      }
+      if (method === "POST" && seg[3] === "auto_renew") {
+        if (typeof body.enabled !== "boolean") return fail(400, "VALIDATION_ERROR", "enabled must be a boolean.");
+        if (!body.enabled) {
+          e.auto_renew = { ...e.auto_renew, enabled: false, off_reason: null };
+          return ok({ premium_esim: settlePremium(rec) });
+        }
+        if (e.status === "closed") return gone();
+        if (e.status !== "active") return fail(422, "ESIM_NOT_ACTIVE", "Auto-renew can be turned on only while the eSIM is active.");
+        const price = premiumPlan(e.plan_type, e.term_months)?.price_cents ?? 0;
+        if (body.max_price_cents != null && price > Number(body.max_price_cents)) {
+          return fail(409, "PRICE_OVER_CAP", "The renewal price exceeds the supplied max_price_cents.", {
+            max_price_cents: Number(body.max_price_cents),
+            available_price_cents: price,
+          });
+        }
+        e.auto_renew = { ...e.auto_renew, enabled: true, cap_cents: price, off_reason: null };
+        return ok({ premium_esim: settlePremium(rec) });
+      }
+      if (method === "POST" && seg[3] === "install_code") {
+        const format = query.get("format");
+        if (format !== null && format !== "png") return fail(400, "VALIDATION_ERROR", "format must be png, or left out.");
+        if (e.status === "closed") return gone();
+        if (e.status !== "active") return fail(422, "ESIM_NOT_ACTIVE", "This eSIM has no install code to read now.");
+        // Reading the code, as text or as the QR image, marks the eSIM as installed.
+        e.install_code_shown = true;
+        if (format === "png") return { status: 200, binary: PNG_1x1, headers: new Headers({ "content-type": "image/png" }) };
+        return ok({ install: rec.install });
+      }
+      if (method === "GET" && seg[3] === "numbers") {
+        if (e.status === "closed") return gone();
+        if (e.status === "setting_up") return fail(422, "ESIM_NOT_ACTIVE", "This eSIM is still being set up.");
+        const allowed = premiumPlan(e.plan_type, e.term_months)?.numbers_included ?? 1;
+        const numbers: PremiumNumbers = {
+          numbers: [rec.number],
+          allowance: e.status === "active" ? { in_use: 1, allowed, additions_left: allowed - 1 } : null,
+          one_time_call: e.plan_type === "calls_data" ? { on: false, locked: false } : null,
+        };
+        return ok({ numbers });
       }
     }
 

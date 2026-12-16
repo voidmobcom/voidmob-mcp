@@ -105,6 +105,24 @@ function verificationFixture(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+function premiumFixture(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "pes_6f1c2a4e-8b3d-4e7a-9c15-2d4b8e0f7a31",
+    display_id: "ESIM3R8X1K",
+    plan_type: "calls_data",
+    term_months: 6,
+    status: "active",
+    term_ends_at: "2027-06-14T10:00:00.000Z",
+    renewal_pending: false,
+    install_code_shown: true,
+    created_at: "2026-05-16T10:00:00.000Z",
+    renewal_options: [{ months: 6, price_cents: 99900 }, { months: 12, price_cents: 169900 }],
+    currency: "USD",
+    auto_renew: { enabled: true, cap_cents: 99900, renews_at: "2027-06-13T10:00:00.000Z", off_reason: null, above_cap: false },
+    ...overrides,
+  };
+}
+
 const ok = (data: unknown, extra: Record<string, unknown> = {}) => ({ status: 200, headers: new Headers(), body: { success: true, data, ...extra } });
 const fail = (status: number, code: string) => ({ status, headers: new Headers(), body: { success: false, error: { code, message: code, request_id: "req_x" } } });
 const text = (r: { content: Array<{ type: string; text?: string }> }) => r.content[0].text ?? "";
@@ -114,7 +132,7 @@ const text = (r: { content: Array<{ type: string; text?: string }> }) => r.conte
 describe("list_orders overview (no kind)", () => {
   it("reads up to 100 of every list, shows the newest per kind, and flags lists with more", async () => {
     const http = createMockHttpClient();
-    // Requests go out in kind order: verification, rental, dedicated, esim, proxy.
+    // Requests go out in kind order: verification, rental, dedicated, esim, premium_esim, proxy.
     http.expect("GET", "/v1/verifications?limit=100", ok([verificationFixture()], { has_more: true, next_cursor: "vcur" }));
     // Lists other than verifications come back in id order, not by date.
     http.expect("GET", "/v1/rentals?limit=100", ok(
@@ -123,13 +141,14 @@ describe("list_orders overview (no kind)", () => {
     ));
     http.expect("GET", "/v1/dedicated/numbers?limit=100", ok([dedNumberFixture()], { has_more: false, next_cursor: null }));
     http.expect("GET", "/v1/esims?limit=100", ok({ esims: [esimFixture()], next_cursor: "ecur" }));
+    http.expect("GET", "/v1/premium_esims?limit=100", ok({ premium_esims: [premiumFixture()], next_cursor: null }));
     http.expect("GET", "/v1/proxies?limit=100", ok({ proxies: [proxyFixture()], next_cursor: null }));
     const res = await listOrdersHandler(toolContext(http))({ limit: 2 });
     expect(res.isError).toBeFalsy();
     const orders = res.structuredContent?.orders as Array<{ id: string; kind: string }>;
     // The newest 2 rentals, whatever order the API returned them in.
     expect(orders.filter((o) => o.kind === "rental").map((o) => o.id)).toEqual(["ren_b", "ren_c"]);
-    expect(orders.map((o) => o.kind)).toEqual(["verification", "rental", "rental", "dedicated", "esim", "proxy"]);
+    expect(orders.map((o) => o.kind)).toEqual(["verification", "rental", "rental", "dedicated", "esim", "premium_esim", "proxy"]);
     expect(res.structuredContent?.incomplete_kinds).toEqual(["verification", "esim"]);
     expect(text(res)).toContain("there are more, so newer ones may be missing - page through with kind='esim'");
     // No first-page count is presented as a total.
@@ -170,6 +189,7 @@ describe("list_orders overview (no kind)", () => {
     http.expect("GET", "/v1/rentals?limit=100", ok([], { next_cursor: null }));
     http.expect("GET", "/v1/dedicated/numbers?limit=100", ok([], { next_cursor: null }));
     http.expect("GET", "/v1/esims?limit=100", ok({ esims: [], next_cursor: null }));
+    http.expect("GET", "/v1/premium_esims?limit=100", ok({ premium_esims: [], next_cursor: null }));
     http.expect("GET", "/v1/proxies?limit=100", ok({ proxies: [], next_cursor: null }));
     const res = await listOrdersHandler(toolContext(http))({});
     expect(res.isError).toBeFalsy();
@@ -192,6 +212,7 @@ describe("list_orders order numbers", () => {
     http.expect("GET", "/v1/rentals?limit=100", ok([rentalFixture()], { next_cursor: null }));
     http.expect("GET", "/v1/dedicated/numbers?limit=100", ok([dedNumberFixture({ display_id: "DED8EYVZ2" })], { next_cursor: null }));
     http.expect("GET", "/v1/esims?limit=100", ok({ esims: [esimFixture()], next_cursor: null }));
+    http.expect("GET", "/v1/premium_esims?limit=100", ok({ premium_esims: [premiumFixture()], next_cursor: null }));
     http.expect("GET", "/v1/proxies?limit=100", ok({ proxies: [proxyFixture()], next_cursor: null }));
     const res = await listOrdersHandler(toolContext(http))({});
     const orders = res.structuredContent?.orders as Array<{ kind: string; display_id?: string | null }>;
@@ -208,6 +229,8 @@ describe("list_orders order numbers", () => {
     expect(line("ver_recent")).not.toContain("#");
     expect(line("esim_mid")).not.toContain("#");
     expect(line("px_new")).not.toContain("#");
+    expect(byKind("premium_esim")?.display_id).toBe("ESIM3R8X1K");
+    expect(line("pes_6f1c2a4e")).toMatch(/ {2}#ESIM3R8X1K$/);
   });
 
   it("a single-kind page shows the order number too", async () => {
@@ -291,5 +314,62 @@ describe("list_orders rows for UK and kept numbers", () => {
     expect(rows.get("ver_us")).toBe("Google +12085976486 verification");
     expect(rows.get("ren_kept")).toBe("Telegram (UK) +447700900417 30D, next term charged $22.00");
     expect(rows.get("ren_soon")).toBe("Telegram (UK) +14155550123 3D, turning auto-renew on charges the next term now");
+  });
+});
+
+describe("list_orders Premium eSIMs", () => {
+  it("a row names the plan, term end, a pending renewal and auto-renew; the list says nothing charged, so the price reads '-'", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/premium_esims?limit=20", ok({
+      premium_esims: [
+        premiumFixture(),
+        premiumFixture({
+          id: "pes_new", display_id: "ESIMNEW001", plan_type: "data", term_months: 1, status: "setting_up", term_ends_at: null,
+          created_at: "2026-05-17T10:00:00.000Z", auto_renew: { enabled: false, cap_cents: null, renews_at: null, off_reason: null, above_cap: false },
+        }),
+        premiumFixture({ id: "pes_ren", renewal_pending: true, created_at: "2026-05-01T10:00:00.000Z" }),
+      ],
+      next_cursor: null,
+    }));
+    const res = await listOrdersHandler(toolContext(http))({ kind: "premium_esim" });
+    expect(res.isError).toBeFalsy();
+    const orders = res.structuredContent?.orders as Array<Record<string, unknown>>;
+    expect(orders.map((o) => o.id)).toEqual(["pes_new", "pes_6f1c2a4e-8b3d-4e7a-9c15-2d4b8e0f7a31", "pes_ren"]);
+    expect(orders[1]).toMatchObject({
+      kind: "premium_esim", status: "active", charged_price_cents: null, display_id: "ESIM3R8X1K",
+      summary: "Calls & Data 6 months, term ends 2027-06-14, auto-renew on",
+    });
+    expect(orders[0].summary).toBe("Data 1 month");
+    expect(orders[2].summary).toBe("Calls & Data 6 months, term ends 2027-06-14, renewal pending, auto-renew on");
+    const line = text(res).split("\n").find((l) => l.includes("pes_new")) ?? "";
+    expect(line).toMatch(/setting_up +- /);
+    expect(text(res)).toContain("newest first across pages");
+  });
+
+  it("status is filtered here, not sent (the list takes none); an empty filtered page still gives the next cursor", async () => {
+    const http = createMockHttpClient();
+    http.expect("GET", "/v1/premium_esims?limit=20&cursor=c1", ok({
+      premium_esims: [premiumFixture({ status: "active" }), premiumFixture({ id: "pes_old", status: "ended" })],
+      next_cursor: "c2",
+    }));
+    const page = await listOrdersHandler(toolContext(http))({ kind: "premium_esim", status: "ended", cursor: "c1" });
+    expect((page.structuredContent?.orders as Array<{ id: string }>).map((o) => o.id)).toEqual(["pes_old"]);
+    expect(page.structuredContent?.next_cursor).toBe("c2");
+
+    http.expect("GET", "/v1/premium_esims?limit=20", ok({ premium_esims: [premiumFixture()], next_cursor: "c9" }));
+    const empty = await listOrdersHandler(toolContext(http))({ kind: "premium_esim", status: "closed" });
+    expect(empty.structuredContent?.orders).toEqual([]);
+    expect(text(empty)).toBe(
+      "No premium_esim orders with status closed on this page. More: call list_orders with kind='premium_esim', status='closed' and cursor='c9'.",
+    );
+    expect(http.history.every((h) => !h.path.includes("status="))).toBe(true);
+  });
+
+  it("a status Premium eSIMs do not have is refused with the valid ones", async () => {
+    const http = createMockHttpClient();
+    const res = await listOrdersHandler(toolContext(http))({ kind: "premium_esim", status: "completed" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("setting_up, active, ended, closed");
+    expect(http.history).toHaveLength(0);
   });
 });

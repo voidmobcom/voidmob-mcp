@@ -33,8 +33,12 @@ export function isDefinitelyNotCharged(err: unknown): boolean {
   if (err instanceof NetworkError) return !isWriteMethod(err.method);
   if (err instanceof HttpError) {
     if (!isWriteMethod(err.meta.method)) return true;
+    // An earlier attempt of this write got no answer: it may have charged.
+    if (err.meta.afterUncertain) return false;
     if (err.code === "IDEMPOTENCY_REPLAY_IN_FLIGHT" || err.code === "UNKNOWN_ERROR") return false;
     if (err.status < 500) return true;
+    // The price changed while the order was placed: refused before anything was charged.
+    if (err.code === "SERVICE_UNAVAILABLE" && err.details?.reason === "price_changed") return true;
     return NO_CHARGE_5XX.has(err.code);
   }
   if (err instanceof ZodError) return false;

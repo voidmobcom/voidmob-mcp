@@ -10,7 +10,7 @@
 
 # VoidMob MCP
 
-Real mobile infrastructure for AI agents: US and UK non-VoIP numbers for SMS verification codes, private dedicated numbers, 4G/5G mobile proxies and travel eSIMs. 29 tools, paid from a prepaid USD balance, with permission levels and optional spending limits that VoidMob enforces on every purchase.
+Real mobile infrastructure for AI agents: US and UK non-VoIP numbers for SMS verification codes, private dedicated numbers, 4G/5G mobile proxies, travel eSIMs and Premium eSIMs (a long-term line with real phone numbers). 30 tools, paid from a prepaid USD balance, with permission levels and optional spending limits that VoidMob enforces on every purchase.
 
 **Contents:** [Quick start](#quick-start) · [What your agent can do](#what-your-agent-can-do) · [Connect with one URL](#connect-with-one-url) · [Run locally](#run-locally) · [How money works](#how-money-works) · [Owner controls](#owner-controls) · [Tools](#tools) · [Agent skill](#agent-skill) · [Configuration](#configuration)
 
@@ -32,7 +32,7 @@ Fund the balance with crypto at [dashboard.voidmob.com/wallet](https://dashboard
 | **Long-term rentals** | Keeps a US or UK number for one service for 3, 7, 14 or 30 days, for repeat codes. A verification's number can also be kept for 30 days once its code arrives | *Rent a Telegram number for 7 days* |
 | **Dedicated numbers** | A private monthly number in several countries that receives SMS from any service | *Which countries have a dedicated number in stock?* |
 | **Mobile proxies** | 4G/5G carrier IPs targeted by country, city or carrier; rotating or dedicated; HTTP or SOCKS5 | *Set up a mobile proxy in Germany* |
-| **eSIMs** | Travel data plans worldwide, with the install QR and top-ups | *Find an eSIM covering Europe with 5 GB for two weeks* |
+| **eSIMs** | Travel data plans worldwide, with the install QR and top-ups. Or a Premium eSIM: one long-term line for 1, 6 or 12 months with unlimited data through the Private Gateway and real phone numbers | *Find an eSIM covering Europe with 5 GB for two weeks* |
 | **Deposits** | Opens a crypto deposit to your own balance and gives the exact amount and address | *Add $50 to my balance in USDC* |
 
 The agent quotes every purchase and asks before buying, unless you turned on [buy without asking](#what-you-choose-when-you-connect) within a daily limit.
@@ -61,7 +61,7 @@ Menu names change between app versions: look for "custom connector" or "remote M
 | Level | The agent can |
 |---|---|
 | **View** | Look up prices, the balance and orders |
-| **Manage** | Also create deposits, cancel, reuse a number for free, rotate IPs, edit proxy lists and passwords, turn auto-renew off |
+| **Manage** | Also create deposits, cancel, reuse a number for free, rotate IPs, manage proxy lists, reset proxy passwords, read a Premium eSIM's install code, turn auto-renew off |
 | **Buy** | Also every purchase, renewal and top-up |
 
 - **Apps VoidMob does not recognize start at View.** The agent only sees the tools its level allows.
@@ -288,7 +288,7 @@ The skill runs the REST API with curl on the Bot's computer and reads the secret
 ## How money works
 
 - **Prepaid balance.** Everything is paid from your USD balance, topped up with crypto in the [dashboard](https://dashboard.voidmob.com/wallet). An agent or script can create a deposit and get the address (`create_deposit`). Payment comes from a crypto wallet: yours, or your own automation's. Keep on the balance only what an agent may spend, or set [spending limits](#what-you-choose-when-you-connect).
-- **You approve the price.** Every buy, renewal, top-up, paid reuse and kept number carries `max_price_cents`, the price you approved. If the live price is higher, nothing is charged and the agent asks you again with the new price. Every result shows what was charged.
+- **You approve the price.** Every buy, renewal, top-up, paid reuse and kept number, and turning a Premium eSIM's auto-renew on, carries `max_price_cents`, the price you approved. If the live price is higher, nothing is charged and the agent asks you again with the new price. Every result shows what was charged.
 - **No double charges.** Every purchase carries an idempotency key, so a retry after a dropped connection is never charged twice.
 - **Uncertain result?** The tool says the purchase may have gone through. Check `list_orders`, the matching get tool or `get_account` before buying again.
 
@@ -299,6 +299,7 @@ The skill runs the REST API with curl on the Bot's computer and reads the secret
 | Kept number | A flat $10.00 for 30 days, not refundable. Auto-renew starts off |
 | Dedicated number | Billed monthly, no cancellation. Leave auto-renew off and it expires at the end of the month |
 | eSIM | Can't be cancelled from the MCP once issued. Contact support if one was bought by mistake and never installed |
+| Premium eSIM | A final sale: the term starts at purchase, not at install, and a purchase or renewal can't be cancelled. If one can't be set up, the full charge goes back to your balance |
 | Proxy | Refunded automatically if it can't be provisioned |
 
 ## Owner controls
@@ -311,13 +312,13 @@ Optional limits for whoever runs the server locally. They work in live and sandb
 | `VOIDMOB_MAX_ORDER_CENTS=2500` | Refuses any purchase, renewal, top-up, paid reuse or kept number above $25 before it is sent, and auto-renew whose renewal would cost more |
 | `VOIDMOB_BUDGET_CENTS=5000` | A $50 running limit for this server process. An unclear outcome counts at its full approved price; a purchase that could go over is refused, and auto-renew can't be turned on. A session safety net, not an account limit: it resets on restart and doesn't see purchases made elsewhere |
 | `VOIDMOB_AUTONOMOUS=1` | Auto-mode: the agent may buy without asking, inside the limits, and reports every purchase. Needs `VOIDMOB_BUDGET_CENTS` or a daily limit on the key. It only changes the instructions; every limit still applies. A key with auto-mode on in the dashboard gets the same |
-| `VOIDMOB_TOOLSETS=sms,esim` | Loads only these groups for less context: `sms`, `numbers` (dedicated numbers), `esim`, `proxy`. Account, deposit, order and geo tools always load |
+| `VOIDMOB_TOOLSETS=sms,esim` | Loads only these groups for less context: `sms`, `numbers` (dedicated numbers), `esim`, `proxy`. Account, deposit and order tools always load; `get_geo` comes with `proxy` |
 
 `get_account` shows the level, the limits in force and what's left. A malformed value stops the server instead of being ignored.
 
 ## Tools
 
-29 tools in six groups: 11 need View, 9 Manage and 9 Buy (see [permission levels](#what-you-choose-when-you-connect)). A server loads only the tools its level allows, and a call above it is refused with nothing charged. Every tool returns text plus `structuredContent` matching its `outputSchema`.
+30 tools in six groups: 11 need View, 8 Manage and 11 Buy (see [permission levels](#what-you-choose-when-you-connect)). A server loads only the tools its level allows, and a call above it is refused with nothing charged. Every tool returns text plus `structuredContent` matching its `outputSchema`.
 
 ### Account and deposits (3)
 
@@ -338,7 +339,7 @@ Optional limits for whoever runs the server locally. They work in live and sandb
 | `reuse_number` | Manage (paid reuse: Buy) | Free or paid reuse of an earlier verification's number (paid: `max_price_cents`) |
 | `keep_number` | Buy | Keep a verification's number as a 30-day rental for a flat $10.00, within 24 hours of its code (not refundable, auto-renew off); takes `max_price_cents` |
 | `re_rent_rental` | Buy | Re-rent an expired long-term rental's number for another period; takes `max_price_cents` |
-| `toggle_auto_renew` | Manage (turning on: Buy) | Turn auto-renewal on or off for a rental, dedicated number or dedicated proxy (`prx_`); on a UK rental in its last 5 days, turning on charges the next term at once (`max_price_cents` caps it) |
+| `toggle_auto_renew` | Manage (turning on: Buy) | Turn auto-renewal on or off for a rental, dedicated number, dedicated proxy (`prx_`) or Premium eSIM (`pes_`, turning on takes `max_price_cents`); on a UK rental in its last 5 days, turning on charges the next term at once (`max_price_cents` caps it) |
 
 ### Dedicated numbers (2)
 
@@ -349,16 +350,21 @@ Optional limits for whoever runs the server locally. They work in live and sandb
 
 Read a number's received SMS with `get_rental` (`wait_seconds` waits for the next one) and set its auto-renew with `toggle_auto_renew`.
 
-### eSIM (4)
+### eSIM (7)
 
 | Tool | Level | Description |
 |---|---|---|
-| `search_esim_plans` | View | Find global data plans |
+| `search_esim_plans` | View | Find global data plans; `premium=true` lists the Premium eSIM plans with your prices |
 | `purchase_esim` | Buy | Buy a plan; takes `max_price_cents` |
-| `get_esim_status` | View | Status, install details (LPA string) and data usage across all packages; `include_qr` adds the activation QR as an inline image |
+| `get_esim_status` | View | Status, install details (LPA string) and data usage across all packages; `include_qr` adds the activation QR as an inline image. A Premium eSIM (`pes_`) shows its term, renewal prices and auto-renew; `include_numbers` adds its numbers |
 | `topup_esim` | Buy | Browse top-ups, or buy one with `max_price_cents` |
+| `purchase_premium_esim` | Buy | Buy a Premium eSIM for 1, 6 or 12 months, a final sale; takes `max_price_cents` and asks the user first, even in auto-mode |
+| `renew_premium_esim` | Buy | Renew a Premium eSIM for its term or a longer one; takes `max_price_cents` and asks the user first, even in auto-mode |
+| `get_premium_install_code` | Manage | A Premium eSIM's install code (LPA string) and its QR as an inline image; reading it marks the eSIM installed for good, so read it when the user is ready to install |
 
-### Proxy (10)
+Turn a Premium eSIM's auto-renew on or off with `toggle_auto_renew`.
+
+### Proxy (9)
 
 | Tool | Level | Description |
 |---|---|---|
@@ -369,18 +375,16 @@ Read a number's received SMS with `get_rental` (`wait_seconds` waits for the nex
 | `renew_proxy` | Buy | Extend expiry at the proxy's renewal price; takes `max_price_cents` |
 | `topup_proxy` | Buy | Add data to a mobile proxy; takes `max_price_cents` |
 | `regenerate_proxy_password` | Manage | Rotate the gateway password, or one list's login with `list_id` |
-| `create_proxy_list` | Manage | Create a geo-targeted sub-pool with its own login, or IP-whitelist auth with `network` |
-| `update_proxy_list` | Manage | Change a sub-pool's name, geo, rotation or format (the IP whitelist cannot change) |
-| `delete_proxy_list` | Manage | Remove a sub-pool |
+| `manage_proxy_list` | Manage | Create, update or delete a geo-targeted sub-pool (`action`): its own login, or IP-whitelist auth with `network` on create |
+| `get_geo` | View | Cascading country/region/city/ISP names for targeting |
 
 Turn a dedicated proxy's auto-renew on or off with `toggle_auto_renew`.
 
-### Discovery and history (2)
+### Order history (1)
 
 | Tool | Level | Description |
 |---|---|---|
-| `get_geo` | View | Cascading country/region/city/ISP for targeting |
-| `list_orders` | View | SMS verifications and rentals, dedicated numbers, eSIMs and proxies; numbers show their dashboard order number; per-kind `status` filter and `cursor` paging |
+| `list_orders` | View | SMS verifications and rentals, dedicated numbers, eSIMs, Premium eSIMs and proxies; numbers show their dashboard order number; per-kind `status` filter and `cursor` paging |
 
 ### Waiting for SMS codes
 
@@ -394,7 +398,7 @@ Prompts (slash commands in clients that support them), each with a confirm-the-p
 
 - `get_verification_code` (service): rent a number and wait for the code.
 - `setup_mobile_proxy` (country, usage): pick and buy a mobile proxy and get connection details.
-- `buy_travel_esim` (destination, days, data_gb): find, buy and install a travel eSIM.
+- `buy_private_esim` (destination, days, data_gb, all optional): recommend a travel data plan or a Premium eSIM, then buy and install it.
 
 Servers below Buy access (`VOIDMOB_READ_ONLY`, or an API key or app set to View or Manage) offer no prompts, and `VOIDMOB_TOOLSETS` keeps only the prompts of the loaded groups.
 

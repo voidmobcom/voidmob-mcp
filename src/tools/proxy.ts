@@ -319,7 +319,7 @@ export const getProxyStatusHandler = (ctx: ToolContext) =>
       lines.push(
         ``,
         ...(proxy.lists.length === 0
-          ? [`  Lists:         none yet (create_proxy_list adds one)`]
+          ? [`  Lists:         none yet (manage_proxy_list action=create adds one)`]
           : [`  Lists (${proxy.lists.length}):`, ...proxy.lists.map((l) => `    ${listLine(l)}`)]),
       );
     }
@@ -478,7 +478,7 @@ export const regenerateProxyPasswordHandler = (ctx: ToolContext) =>
     return structuredOk(`New gateway password for ${args.proxy_id}: ${password}`, { proxy });
   });
 
-// ── create_proxy_list / update_proxy_list ───────────────────────────────────
+// ── manage_proxy_list ───────────────────────────────────────────────────────
 
 export const LIST_FORMATS = [
   "login_pass_host_port",
@@ -520,114 +520,137 @@ function geoBody(args: GeoArgs): Record<string, unknown> {
   return body;
 }
 
-export const ProxyListOutput = outputObject({ list: ProxyList });
+interface ListSettings extends GeoArgs {
+  rotation_period_seconds?: number;
+  rotation_mode?: RotationMode;
+  format?: ListFormat;
+}
 
-export const createProxyListHandler = (ctx: ToolContext) =>
-  wrapToolErrors(ctx, async (args: GeoArgs & {
-    proxy_id: string;
-    name: string;
-    rotation_period_seconds?: number;
-    rotation_mode?: RotationMode;
-    format?: ListFormat;
-    network?: string;
-  }): Promise<ToolResult> => {
-    if (!args.country && !(args.countries && args.countries.length > 0)) {
-      return toolError("Provide either country (single) or countries (2-30).");
-    }
-    const conflict = geoConflict(args);
-    if (conflict) return toolError(conflict);
-    // A carrier needs its region and city. Checked here on create only: an
-    // update can use the list's own, which only the API knows.
-    if (args.isp && !(args.region && args.city)) {
-      return toolError("isp needs a region and a city with it (get_geo with country, region and city lists that city's carriers).");
-    }
-    const body: Record<string, unknown> = {
-      name: args.name,
-      rotation_period_seconds: args.rotation_period_seconds ?? 0,
-      rotation_mode: args.rotation_mode ?? "instant",
-      format: args.format ?? "login_pass_host_port",
-      ...geoBody(args),
-    };
-    if (args.network) body.network = args.network;
-    const out = await callApi<{ list: unknown }>(ctx.http, "POST", path`/v1/proxies/${args.proxy_id}/lists`, {
-      body,
-      idempotencyKey: newIdempotencyKey(),
-    });
-    const list = ProxyList.parse(out.list);
-    const text = [
-      `Created list ${list.id}.`,
-      ...listCredentialLines(list),
-      ...list.entries.map((e) => `  ${e}`),
-      ...(list.activation_note ? [`  ${list.activation_note}`] : []),
-      ...(list.network ? [`  IP-whitelist lists take a few minutes longer; until then requests return 407.`] : []),
-    ].join("\n");
-    return structuredOk(text, { list });
+const LIST_ACTIONS = ["create", "update", "delete"] as const;
+type ListAction = (typeof LIST_ACTIONS)[number];
+
+export interface ManageProxyListArgs extends ListSettings {
+  action: ListAction;
+  proxy_id: string;
+  list_id?: string;
+  name?: string;
+  network?: string;
+}
+
+const LIST_SETTING_FIELDS = ["name", "country", "countries", "region", "city", "isp", "zip", "rotation_period_seconds", "rotation_mode", "format"];
+
+/** The fields each action takes besides action and proxy_id. */
+const ACTION_FIELDS: Record<ListAction, readonly string[]> = {
+  create: [...LIST_SETTING_FIELDS, "network"],
+  update: ["list_id", ...LIST_SETTING_FIELDS],
+  delete: ["list_id"],
+};
+
+// What each action can get wrong: create has no list yet, update cannot
+// change network, delete takes nothing else.
+const STRAY_FIELD_HINT: Record<ListAction, string> = {
+  create: " (list_id is for update and delete)",
+  update: " (an IP whitelist is set at creation only: delete the list and create a new one)",
+  delete: " (it takes only proxy_id and list_id)",
+};
+
+/** A field the action does not take, refused before any request so nothing changes. */
+function strayFieldRefusal(args: ManageProxyListArgs): string | null {
+  const stray = Object.entries(args)
+    .filter(([key, value]) => value !== undefined && key !== "action" && key !== "proxy_id" && !ACTION_FIELDS[args.action].includes(key))
+    .map(([key]) => key);
+  if (stray.length === 0) return null;
+  return `action=${args.action} does not take ${stray.join(", ")}${STRAY_FIELD_HINT[args.action]}; nothing was changed.`;
+}
+
+async function createProxyList(ctx: ToolContext, args: ListSettings & { proxy_id: string; name: string; network?: string }): Promise<ToolResult> {
+  if (!args.country && !(args.countries && args.countries.length > 0)) {
+    return toolError("Provide either country (single) or countries (2-30).");
+  }
+  const conflict = geoConflict(args);
+  if (conflict) return toolError(conflict);
+  // A carrier needs its region and city. Checked here on create only: an
+  // update can use the list's own, which only the API knows.
+  if (args.isp && !(args.region && args.city)) {
+    return toolError("isp needs a region and a city with it (get_geo with country, region and city lists that city's carriers).");
+  }
+  const body: Record<string, unknown> = {
+    name: args.name,
+    rotation_period_seconds: args.rotation_period_seconds ?? 0,
+    rotation_mode: args.rotation_mode ?? "instant",
+    format: args.format ?? "login_pass_host_port",
+    ...geoBody(args),
+  };
+  if (args.network) body.network = args.network;
+  const out = await callApi<{ list: unknown }>(ctx.http, "POST", path`/v1/proxies/${args.proxy_id}/lists`, {
+    body,
+    idempotencyKey: newIdempotencyKey(),
   });
+  const list = ProxyList.parse(out.list);
+  const text = [
+    `Created list ${list.id}.`,
+    ...listCredentialLines(list),
+    ...list.entries.map((e) => `  ${e}`),
+    ...(list.activation_note ? [`  ${list.activation_note}`] : []),
+    ...(list.network ? [`  IP-whitelist lists take a few minutes longer; until then requests return 407.`] : []),
+  ].join("\n");
+  return structuredOk(text, { action: "create", list });
+}
 
-export const updateProxyListHandler = (ctx: ToolContext) =>
-  wrapToolErrors(ctx, async (args: GeoArgs & {
-    proxy_id: string;
-    list_id: string;
-    name?: string;
-    rotation_period_seconds?: number;
-    rotation_mode?: RotationMode;
-    format?: ListFormat;
-  }): Promise<ToolResult> => {
-    const conflict = geoConflict(args);
-    if (conflict) return toolError(conflict);
-    const body: Record<string, unknown> = { ...geoBody(args) };
-    if (args.name !== undefined) body.name = args.name;
-    if (args.rotation_period_seconds !== undefined) body.rotation_period_seconds = args.rotation_period_seconds;
-    if (args.rotation_mode !== undefined) body.rotation_mode = args.rotation_mode;
-    if (args.format !== undefined) body.format = args.format;
-    if (Object.keys(body).length === 0) {
-      return toolError("Nothing to change: pass at least one of name, country/countries (with region/city/isp/zip), rotation_period_seconds, rotation_mode or format.");
-    }
-    const out = await callApi<{ list: unknown }>(ctx.http, "PATCH", path`/v1/proxies/${args.proxy_id}/lists/${args.list_id}`, {
-      body,
-      idempotencyKey: newIdempotencyKey(),
-    });
-    const list = ProxyList.parse(out.list);
-    const text = [
-      `Updated list ${list.id}: geo=${listGeo(list)} rotation=${listRotation(list.rotation_period_seconds)} mode=${list.rotation_mode} format=${list.format}.`,
-      ...listCredentialLines(list),
-    ].join("\n");
-    return structuredOk(text, { list });
+async function updateProxyList(ctx: ToolContext, args: ListSettings & { proxy_id: string; list_id: string; name?: string }): Promise<ToolResult> {
+  const conflict = geoConflict(args);
+  if (conflict) return toolError(conflict);
+  const body: Record<string, unknown> = { ...geoBody(args) };
+  if (args.name !== undefined) body.name = args.name;
+  if (args.rotation_period_seconds !== undefined) body.rotation_period_seconds = args.rotation_period_seconds;
+  if (args.rotation_mode !== undefined) body.rotation_mode = args.rotation_mode;
+  if (args.format !== undefined) body.format = args.format;
+  if (Object.keys(body).length === 0) {
+    return toolError("Nothing to change: pass at least one of name, country/countries (with region/city/isp/zip), rotation_period_seconds, rotation_mode or format.");
+  }
+  const out = await callApi<{ list: unknown }>(ctx.http, "PATCH", path`/v1/proxies/${args.proxy_id}/lists/${args.list_id}`, {
+    body,
+    idempotencyKey: newIdempotencyKey(),
   });
+  const list = ProxyList.parse(out.list);
+  const text = [
+    `Updated list ${list.id}: geo=${listGeo(list)} rotation=${listRotation(list.rotation_period_seconds)} mode=${list.rotation_mode} format=${list.format}.`,
+    ...listCredentialLines(list),
+  ].join("\n");
+  return structuredOk(text, { action: "update", list });
+}
 
-// ── delete_proxy_list ───────────────────────────────────────────────────────
+async function deleteProxyList(ctx: ToolContext, proxyId: string, listId: string): Promise<ToolResult> {
+  await callApi<unknown>(ctx.http, "DELETE", path`/v1/proxies/${proxyId}/lists/${listId}`, {
+    idempotencyKey: newIdempotencyKey(),
+  });
+  return structuredOk(`List ${listId} deleted.`, { action: "delete", proxy_id: proxyId, list_id: listId });
+}
 
-export const DeleteProxyListOutput = outputObject({ proxy_id: z.string(), list_id: z.string() });
+/** create and update answer with the list; delete with the ids of the list it removed. */
+export const ManageProxyListOutput = outputObject({
+  action: z.enum(LIST_ACTIONS),
+  list: ProxyList.optional(),
+  proxy_id: z.string().optional(),
+  list_id: z.string().optional(),
+});
 
-export const deleteProxyListHandler = (ctx: ToolContext) =>
-  wrapToolErrors(ctx, async (args: { proxy_id: string; list_id: string }): Promise<ToolResult> => {
-    await callApi<unknown>(ctx.http, "DELETE", path`/v1/proxies/${args.proxy_id}/lists/${args.list_id}`, {
-      idempotencyKey: newIdempotencyKey(),
-    });
-    return structuredOk(`List ${args.list_id} deleted.`, { proxy_id: args.proxy_id, list_id: args.list_id });
+export const manageProxyListHandler = (ctx: ToolContext) =>
+  wrapToolErrors(ctx, async (args: ManageProxyListArgs): Promise<ToolResult> => {
+    const stray = strayFieldRefusal(args);
+    if (stray) return toolError(stray);
+    const { list_id: listId, name } = args;
+    if (args.action === "create") {
+      if (name === undefined) return toolError("action=create needs a name; nothing was changed.");
+      return createProxyList(ctx, { ...args, name });
+    }
+    if (!listId) return toolError(`action=${args.action} needs list_id (from get_proxy_status); nothing was changed.`);
+    return args.action === "update" ? updateProxyList(ctx, { ...args, list_id: listId }) : deleteProxyList(ctx, args.proxy_id, listId);
   });
 
 // ── registration ────────────────────────────────────────────────────────────
 
 const CountryCode = z.string().regex(/^[A-Za-z]{2}$/, "Expected a 2-letter ISO country code");
-
-const listGeoInputs = {
-  country: CountryCode.optional().describe("ISO-3166-1 alpha-2, any case. Mutually exclusive with countries."),
-  countries: z.array(CountryCode).min(2).max(30).optional().describe("2-30 ISO-3166-1 alpha-2 codes. Mutually exclusive with country/subfilters."),
-  region: z.string().max(80).optional().describe("Only valid with a single country (names from get_geo)."),
-  city: z.string().max(80).optional().describe("Only valid with a single country (names from get_geo)."),
-  isp: z.string().max(80).optional().describe(
-    "Carrier name from get_geo for that city. Needs a single country, a region and a city (on update_proxy_list, the list's own count).",
-  ),
-  zip: z.string().max(20).optional().describe("Only valid with a single country."),
-};
-
-const rotationPeriodInput = z.number().int().min(-1).max(86400).describe("0=new IP per request, -1=sticky, N=keep the IP for N seconds (max 86400)");
-const rotationModeInput = z.enum(["instant", "delayed_5s", "no_rotation_on_fail"]).describe("What happens when the current node fails");
-const formatInput = z.enum(LIST_FORMATS).describe(
-  "Saved export-format preference for the dashboard. Does not change entries in the response. " +
-  "Each name lists the fields in order, ending in the separator (_colon, _comma, _at); login_pass_host_port is login:pass@host:port and the _url values add the scheme.",
-);
 
 export function registerProxyTools(server: McpServer, ctx: ToolContext) {
   defineTool(server, ctx, "search_proxies", {
@@ -635,16 +658,15 @@ export function registerProxyTools(server: McpServer, ctx: ToolContext) {
     level: "view",
     title: "Search proxy plans",
     description:
-      "Search mobile (4G/5G) proxy plans. Shared plans are rotating mobile IPs billed by data; geo (country/region/city/ISP), sticky sessions and rotation " +
-      "are chosen after purchase per request or per list. Dedicated plans are one mobile modem of your own in a fixed country, carrier and region, " +
-      "with unmetered data and on-demand IP rotation. Each result shows the plan id, location, duration, price and (dedicated) stock. " +
-      "Without type, only shared plans are returned. Next: show the user the price, then purchase_proxy with the plan_ id and that price as max_price_cents.",
+      "Search mobile (4G/5G) proxy plans. Shared: rotating mobile IPs billed by data; geo, sticky sessions and rotation are chosen after purchase, " +
+      "per request or per list. Dedicated: one mobile modem of your own in a fixed country, carrier and region, unmetered, with on-demand IP rotation. " +
+      "Without type, only shared plans. Next: show the user the price, then purchase_proxy with the plan_ id and that price as max_price_cents.",
     inputSchema: {
-      type: z.enum(["shared", "dedicated", "all"]).optional().describe("Plan kind. Omit for shared plans only."),
-      country: z.string().optional().describe("ISO-3166-1 alpha-2, any case (e.g. 'US'). Many shared plans are worldwide and match any country."),
-      min_data_gb: z.number().min(0).optional().describe("Minimum included data allowance in GB (excludes dedicated plans)"),
-      available_only: z.boolean().optional().describe("With type set: only plans in stock right now"),
-      cursor: z.string().optional().describe("With type set: the cursor from a previous search_proxies result, to fetch more plans"),
+      type: z.enum(["shared", "dedicated", "all"]).optional().describe("Omit for shared plans only"),
+      country: z.string().optional().describe("2-letter code, any case (e.g. 'US'); many shared plans are worldwide and match any country"),
+      min_data_gb: z.number().min(0).optional().describe("Minimum data in GB (leaves out dedicated plans)"),
+      available_only: z.boolean().optional().describe("With type: only plans in stock now"),
+      cursor: z.string().optional().describe("With type: next_cursor from the previous page"),
     },
     outputSchema: SearchProxiesOutput,
     annotations: READ_ONLY,
@@ -655,9 +677,8 @@ export function registerProxyTools(server: McpServer, ctx: ToolContext) {
     level: "buy",
     title: "Buy a proxy",
     description:
-      "Buy a proxy plan from search_proxies, charged to your balance immediately. " +
-      "Requires max_price_cents: the plan price you showed the user and they approved; if the price is now higher, nothing is charged and the new price comes back to re-confirm. " +
-      "A shared proxy becomes active in 1-2 minutes; a dedicated proxy is often active immediately, otherwise within about 5 minutes. " +
+      "Buy a proxy plan from search_proxies, charged to your balance immediately. Requires max_price_cents: the plan price the user approved. " +
+      "A shared proxy is active in 1-2 minutes; a dedicated one often at once, otherwise within about 5 minutes. " +
       "If it cannot be provisioned, the charge is refunded automatically. Poll get_proxy_status until status='active' for the connection details.",
     inputSchema: {
       plan_id: ProxyPlanId.describe("plan_... id from search_proxies"),
@@ -672,10 +693,10 @@ export function registerProxyTools(server: McpServer, ctx: ToolContext) {
     level: "view",
     title: "Proxy status and connection details",
     description:
-      "Read a proxy's status, usage, expiry, auto-renew state, renewal and top-up prices, ready-to-paste connection URLs and its lists " +
-      "(geo-targeted sub-pools with their own logins; ids for update_proxy_list and delete_proxy_list). " +
-      "Shared proxies: the first call on an active proxy sets up its gateway login (free); country, sticky session and rotation are chosen per request " +
-      "by appending parameters to the username - the output shows the syntax and examples. Dedicated proxies also show their location, carrier and SOCKS5 URL.",
+      "Read a proxy's status, usage, expiry, auto-renew, renewal and top-up prices, ready-to-paste connection URLs and its lists " +
+      "(geo-targeted sub-pools with their own logins; see manage_proxy_list). " +
+      "Shared: the first call on an active proxy sets up its gateway login (free); country, sticky session and rotation go in the username " +
+      "per request (syntax and examples shown). Dedicated: also location, carrier and SOCKS5 URL.",
     inputSchema: { proxy_id: ProxyId.describe("prx_... id from purchase_proxy or list_orders") },
     outputSchema: ProxyStatusOutput,
     // Not strictly read-only: for an active shared proxy without a gateway it
@@ -702,9 +723,9 @@ export function registerProxyTools(server: McpServer, ctx: ToolContext) {
     level: "buy",
     title: "Renew a proxy",
     description:
-      "Extend a proxy by one more period of its plan, charged to your balance at its renewal price (next_renewal_price_cents in get_proxy_status); " +
-      "a shared proxy also gets its plan's GB added. A dedicated proxy must still be active; a shared one can be renewed until 7 days after it expires. " +
-      "Requires max_price_cents: the renewal price you showed the user and they approved; refused uncharged if the price is higher.",
+      "Extend a proxy by one period of its plan at its renewal price (next_renewal_price_cents in get_proxy_status), charged to your balance; " +
+      "a shared proxy also gets its plan's GB. A dedicated proxy must still be active; a shared one can be renewed until 7 days after it expires. " +
+      "Requires max_price_cents: the renewal price the user approved.",
     inputSchema: {
       proxy_id: ProxyId.describe("prx_... id"),
       max_price_cents: MaxPriceCents,
@@ -718,10 +739,10 @@ export function registerProxyTools(server: McpServer, ctx: ToolContext) {
     level: "buy",
     title: "Add data to a shared proxy",
     description:
-      "Add GB to a shared proxy (dedicated proxies are unmetered), charged to your balance immediately. The price depends only on the size: get_proxy_status lists the exact " +
-      "price for 1, 10, 25, 50 and 100 GB; another size costs the per-GB rate of the largest listed size below it, never more than the next listed size. " +
+      "Add GB to a shared proxy, charged to your balance immediately. get_proxy_status lists the exact price for 1, 10, 25, 50 and 100 GB; " +
+      "another size costs the per-GB rate of the largest listed size below it, never more than the next listed size. " +
       "Each GB adds 3 days to the expiry (10 GB or more adds 30). Also re-activates a proxy that ran out of data or expired less than 7 days ago. " +
-      "Requires max_price_cents: the total you showed the user and they approved; refused uncharged if the price is higher.",
+      "Requires max_price_cents: the total the user approved.",
     inputSchema: {
       proxy_id: ProxyId.describe("prx_... id of a shared proxy"),
       additional_gb: z.number().int().positive().max(1000),
@@ -736,72 +757,50 @@ export function registerProxyTools(server: McpServer, ctx: ToolContext) {
     level: "manage",
     title: "Reset proxy gateway or list password",
     description:
-      "Rotate a shared proxy's gateway password (the gateway shown by get_proxy_status), or with list_id the login of one list. " +
-      "The old password stops working immediately - update every client using it. Rotating the gateway leaves list logins unchanged, and the other way round.",
+      "Rotate a shared proxy's gateway password, or with list_id one list's login. " +
+      "The old password stops working at once - update every client using it. The gateway and each list rotate separately.",
     inputSchema: {
       proxy_id: ProxyId.describe("prx_... id of a shared proxy"),
-      list_id: ProxyListId.optional().describe("list_... id to rotate that list's login instead of the gateway password"),
+      list_id: ProxyListId.optional().describe("list_... id: rotate that list's login instead"),
     },
     outputSchema: RegeneratePasswordOutput,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   }, regenerateProxyPasswordHandler(ctx));
 
-  defineTool(server, ctx, "create_proxy_list", {
+  defineTool(server, ctx, "manage_proxy_list", {
     group: "proxy",
     level: "manage",
-    title: "Create proxy list",
+    title: "Create, update or delete a proxy list",
     description:
-      "Create a geo-targeted list on an active shared proxy (up to 100 lists, all sharing the proxy's data). " +
-      "Provide either a single country (optional region/city/isp/zip, see get_geo) or a countries array (2-30, no subfilters). " +
-      "By default it gets its own login and returns ready-to-paste http:// and socks5:// URLs (entries are login:pass@host:port). " +
-      "With network, it authenticates by source IP instead (no login; set at creation only). Change geo, rotation or format later with update_proxy_list.",
+      "Create, update or delete a geo-targeted list on an active shared proxy (up to 100, sharing its data). " +
+      "create: a name and country (region/city/isp/zip optional, see get_geo) or countries; it gets its own login and ready-to-paste " +
+      "http:// and socks5:// URLs, or with network authenticates by source IP. update (list_id): change name, geo, rotation or format; " +
+      "omitted fields and the login stay. delete (list_id): its credentials stop working at once. " +
+      "A field the action does not take is refused with nothing changed.",
     inputSchema: {
+      action: z.enum(LIST_ACTIONS),
       proxy_id: ProxyId.describe("prx_... id of an active shared proxy"),
-      name: z.string().min(1).max(60),
-      ...listGeoInputs,
-      rotation_period_seconds: rotationPeriodInput.default(0),
-      rotation_mode: rotationModeInput.default("instant"),
-      format: formatInput.default("login_pass_host_port"),
+      list_id: ProxyListId.optional().describe("update, delete: list_... id from get_proxy_status"),
+      name: z.string().min(1).max(60).optional().describe("Required to create"),
+      country: CountryCode.optional().describe("2-letter code, any case; not with countries"),
+      countries: z.array(CountryCode).min(2).max(30).optional().describe("2-30 country codes; no region, city, isp or zip"),
+      region: z.string().max(80).optional().describe("With a single country (names from get_geo)"),
+      city: z.string().max(80).optional().describe("With a single country (names from get_geo)"),
+      isp: z.string().max(80).optional().describe("Carrier from get_geo; needs a single country, region and city (on update, the list's own count)"),
+      zip: z.string().max(20).optional().describe("With a single country"),
+      rotation_period_seconds: z.number().int().min(-1).max(86400).optional()
+        .describe("0=new IP per request (create's default), -1=sticky, N=keep the IP N seconds"),
+      rotation_mode: z.enum(["instant", "delayed_5s", "no_rotation_on_fail"]).optional()
+        .describe("What happens when the current node fails (create's default: instant)"),
+      format: z.enum(LIST_FORMATS).optional().describe(
+        "Export format saved for the dashboard; the answer's entries do not change (create's default login_pass_host_port = login:pass@host:port)",
+      ),
       network: z.string().max(120).optional().describe(
-        "IP whitelist instead of a login: comma-separated IPv4 addresses and/or /24-/32 subnets, max 5 (e.g. '203.0.113.7,198.51.100.0/24'). " +
-        "Cannot be changed later; an address can be on one list at a time. " +
-        "An app connection can never create an IP-whitelist list (refused, nothing changed); it can create login lists.",
+        "create only: IP whitelist instead of a login, up to 5 IPv4 addresses or /24-/32 subnets, comma-separated (e.g. '203.0.113.7,198.51.100.0/24'). " +
+        "Cannot be changed; an address fits one list at a time. An app connection can never create one (refused, nothing changed).",
       ),
     },
-    outputSchema: ProxyListOutput,
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, createProxyListHandler(ctx));
-
-  defineTool(server, ctx, "update_proxy_list", {
-    group: "proxy",
-    level: "manage",
-    title: "Update proxy list",
-    description:
-      "Change an existing list's name, geo (country with region/city/isp/zip, or countries), rotation or format; omitted fields keep their values. " +
-      "The login stays the same. The IP whitelist (network) cannot be changed: delete the list and create a new one for that.",
-    inputSchema: {
-      proxy_id: ProxyId.describe("prx_... id of an active shared proxy"),
-      list_id: ProxyListId.describe("list_... id from get_proxy_status"),
-      name: z.string().min(1).max(60).optional(),
-      ...listGeoInputs,
-      rotation_period_seconds: rotationPeriodInput.optional(),
-      rotation_mode: rotationModeInput.optional(),
-      format: formatInput.optional(),
-    },
-    outputSchema: ProxyListOutput,
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, updateProxyListHandler(ctx));
-
-  defineTool(server, ctx, "delete_proxy_list", {
-    group: "proxy",
-    level: "manage",
-    title: "Delete proxy list",
-    description: "Delete a proxy list. The list's credentials stop working immediately.",
-    inputSchema: {
-      proxy_id: ProxyId.describe("prx_... id"),
-      list_id: ProxyListId.describe("list_... id from get_proxy_status"),
-    },
-    outputSchema: DeleteProxyListOutput,
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  }, deleteProxyListHandler(ctx));
+    outputSchema: ManageProxyListOutput,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  }, manageProxyListHandler(ctx));
 }

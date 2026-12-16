@@ -93,6 +93,7 @@ describe("get_geo", () => {
     expect(t.text).toContain("  England (660 nodes, sd_id 850)");
     expect(t.text).toContain("  Somewhere (3 nodes)\n");
     expect(t.text).toContain("_c_GB_sd_<sd_id>");
+    expect(t.text).toContain("Lists take the region by name (manage_proxy_list region).");
     expect(res.structuredContent?.regions).toEqual([
       { name: "England", sd_id: 850, available_nodes: 660 },
       { name: "Somewhere", sd_id: null, available_nodes: 3 },

@@ -38,6 +38,11 @@ export interface HttpErrorMeta {
   method?: string;
   /** Parsed `Retry-After` response header, in seconds. */
   retryAfterSeconds?: number;
+  /**
+   * A write's earlier attempt got no answer before this verdict came back, so
+   * that attempt may have gone through (and charged) whatever this one says.
+   */
+  afterUncertain?: boolean;
 }
 
 export class HttpError extends Error {
@@ -184,13 +189,21 @@ export function createHttpClient(opts: ClientOpts): HttpClient {
       // final, and an API 5xx is stored as the key's completed outcome, so a
       // same-key replay returns the identical 5xx (no gain) while a fresh key
       // could charge twice.
+      //
+      // A retry's verdict covers only itself: the API's limits (a 429 burst
+      // limit, for one) run before it looks the key up, so a refusal after a
+      // lost first attempt does not prove the first one charged nothing. Such
+      // an error is marked afterUncertain.
       const maxAttempts = isGet ? 1 + GET_RETRIES : ropts.idempotencyKey ? 2 : 1;
       let lastErr: unknown;
+      let lostWrite = false;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           return await doOnce(method, path, ropts);
         } catch (e) {
           lastErr = e;
+          if (lostWrite && e instanceof HttpError) e.meta.afterUncertain = true;
+          if (!isGet && e instanceof NetworkError) lostWrite = true;
           const retryable = isGet
             ? e instanceof NetworkError || (e instanceof HttpError && e.status >= 500)
             : e instanceof NetworkError;

@@ -46,7 +46,9 @@ export const GUIDES: readonly Guide[] = [
     name: "esim-install",
     uri: "voidmob://guides/esim",
     title: "eSIM: buying and installing",
-    description: "Choosing a plan, the LPA string and QR code install, usage across top-ups, and top-ups.",
+    description:
+      "eSIM data plans: choosing a plan, the LPA string and QR code install, usage and top-ups. " +
+      "Premium eSIMs: the plans, buying, the install code, numbers, renewing and auto-renew.",
     file: "references/esim.md",
   },
   {

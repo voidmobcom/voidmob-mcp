@@ -1,7 +1,7 @@
 {
   "name": "@voidmob/mcp",
   "version": "2.3.0",
-  "description": "Mobile proxies, non-VoIP SMS verifications, dedicated numbers, and global eSIMs for AI agents and MCP clients.",
+  "description": "Mobile proxies, non-VoIP SMS verifications, dedicated numbers, travel and Premium eSIMs for AI agents and MCP clients.",
   "mcpName": "io.github.voidmobcom/voidmob-mcp",
   "type": "module",
   "bin": {
@@ -37,6 +37,7 @@
     "proxy",
     "mobile-proxy",
     "esim",
+    "premium-esim",
     "privacy",
     "pi-package"
   ],

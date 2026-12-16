@@ -4,31 +4,59 @@ import { HttpError, NetworkError } from "../client/http.js";
 import { callApi } from "../client/call-api.js";
 import { path } from "../client/path.js";
 import { newIdempotencyKey } from "../client/idempotency.js";
-import { EsimProduct, Esim, EsimUsage, type Esim as EsimT, type EsimUsage as EsimUsageT } from "../client/types.js";
+import {
+  EsimProduct,
+  Esim,
+  EsimUsage,
+  PremiumEsim,
+  PremiumEsimPlan,
+  PremiumInstall,
+  PremiumNumberCountry,
+  PremiumNumbers,
+  PremiumPlanType,
+  PremiumTermMonths,
+  type Esim as EsimT,
+  type EsimUsage as EsimUsageT,
+  type PremiumEsim as PremiumEsimT,
+  type PremiumInstall as PremiumInstallT,
+  type PremiumNumbers as PremiumNumbersT,
+} from "../client/types.js";
 import { mapApiError } from "../client/errors.js";
+import { LEVEL_LABEL } from "../connection.js";
 import { structuredOk, structuredWithImage, toolError, wrapToolErrors, type ToolResult } from "../utils/render.js";
-import { formatUsd, formatData } from "../utils/format.js";
+import { formatUsd, formatData, orderSuffix } from "../utils/format.js";
 import { READ_ONLY, SPENDS } from "../utils/annotations.js";
 import { outputObject } from "../utils/output.js";
-import { EsimId, EsimProductId } from "../constants/ids.js";
+import { AnyEsimId, EsimId, EsimProductId, PremiumEsimId } from "../constants/ids.js";
+import { isPremiumEsimId } from "../constants/rental-id.js";
 import { MaxPriceCents } from "../constants/price.js";
-import { defineTool, type ToolContext } from "./context.js";
+import { defineTool, levelAllows, levelSetAt, type ToolContext } from "./context.js";
 
 // ── search_esim_plans ───────────────────────────────────────────────────────
 
-export const SearchEsimPlansOutput = outputObject({ esim_plans: z.array(EsimProduct), next_cursor: z.string().nullable() });
+export const SearchEsimPlansOutput = outputObject({
+  esim_plans: z.array(EsimProduct).optional(),
+  next_cursor: z.string().nullable().optional(),
+  // With premium=true: the six Premium plans and the first number's countries.
+  premium_plans: z.array(PremiumEsimPlan).optional(),
+  number_countries: z.array(PremiumNumberCountry).optional(),
+});
+
+interface SearchEsimPlansArgs {
+  country?: string;
+  min_data_gb?: number;
+  min_days?: number;
+  has_5g?: boolean;
+  has_hotspot?: boolean;
+  query?: string;
+  limit?: number;
+  cursor?: string;
+  premium?: boolean;
+}
 
 export const searchEsimPlansHandler = (ctx: ToolContext) =>
-  wrapToolErrors(ctx, async (args: {
-    country?: string;
-    min_data_gb?: number;
-    min_days?: number;
-    has_5g?: boolean;
-    has_hotspot?: boolean;
-    query?: string;
-    limit?: number;
-    cursor?: string;
-  }): Promise<ToolResult> => {
+  wrapToolErrors(ctx, async (args: SearchEsimPlansArgs): Promise<ToolResult> => {
+    if (args.premium) return searchPremiumPlans(ctx, args);
     const q = new URLSearchParams();
     // The API filter is `countries` (plans covering any listed code).
     if (args.country) q.set("countries", args.country.trim().toUpperCase());
@@ -156,7 +184,20 @@ function usageLines(usage: EsimUsageT | null): string[] {
   return lines;
 }
 
-export const EsimStatusOutput = outputObject({ esim: Esim, usage: EsimUsage.nullable() });
+export const EsimStatusOutput = outputObject({
+  // An esim_ id: the eSIM and its usage.
+  esim: Esim.optional(),
+  usage: EsimUsage.nullable().optional(),
+  // A pes_ id: the Premium eSIM, and what include_numbers read (null when it could not be read).
+  premium_esim: PremiumEsim.optional(),
+  numbers: PremiumNumbers.nullable().optional(),
+});
+
+interface EsimStatusArgs {
+  esim_id: string;
+  include_qr?: boolean;
+  include_numbers?: boolean;
+}
 
 /**
  * The activation QR (PNG, base64) for include_qr, or the line saying why there
@@ -180,7 +221,8 @@ async function readQr(ctx: ToolContext, esim: EsimT): Promise<{ base64: string }
 }
 
 export const getEsimStatusHandler = (ctx: ToolContext) =>
-  wrapToolErrors(ctx, async (args: { esim_id: string; include_qr?: boolean }): Promise<ToolResult> => {
+  wrapToolErrors(ctx, async (args: EsimStatusArgs): Promise<ToolResult> => {
+    if (isPremiumEsimId(args.esim_id)) return getPremiumEsimStatus(ctx, args);
     // Usage is best-effort enrichment on a read path: degrade to null on ANY
     // API/network error so a transient usage-subservice failure never sinks the
     // core eSIM status read. Non-API throws (bugs) still propagate.
@@ -204,6 +246,7 @@ export const getEsimStatusHandler = (ctx: ToolContext) =>
       ...usageLines(usage),
       ...(esim.is_topup ? [] : ["", ...installLines(esim)]),
     ];
+    if (args.include_numbers) text.push(``, `  include_numbers applies to Premium eSIMs (pes_ ids) only.`);
     const qr = args.include_qr ? await readQr(ctx, esim) : null;
     if (qr && "base64" in qr) {
       text.push(``, `  QR code:     attached as an image; scan it with the phone's camera to install.`);
@@ -275,6 +318,323 @@ export const topupEsimHandler = (ctx: ToolContext) =>
     return structuredOk(text, { esim });
   });
 
+// ── Premium eSIMs (pes_ ids) ────────────────────────────────────────────────
+
+const PLAN_NAME: Record<PremiumPlanType, string> = { data: "Data", calls_data: "Calls & Data" };
+const months = (n: number): string => `${n} month${n === 1 ? "" : "s"}`;
+
+const STATUS_NOTE: Record<PremiumEsimT["status"], string> = {
+  setting_up: " (charged and being set up - poll get_esim_status until it is active)",
+  active: "",
+  ended: " (the term is over; it can still be renewed)",
+  closed: " (it can no longer be renewed or managed; contact support)",
+};
+
+const OFF_REASON: Record<string, string> = {
+  price: "the renewal price rose above its cap",
+  ended: "the term ended without a renewal",
+  unavailable: "renewing failed",
+  admin: "turned off by support",
+};
+
+function autoRenewText(e: PremiumEsimT): string {
+  const a = e.auto_renew;
+  if (!a.enabled) return `off${a.off_reason ? ` (${OFF_REASON[a.off_reason] ?? a.off_reason})` : ""}`;
+  const cap = a.cap_cents !== null ? `, capped at ${formatUsd(a.cap_cents)} a renewal` : "";
+  if (a.above_cap) return `on${cap}, but this term's renewal price is above the cap, so it will not renew on its own`;
+  return `on${cap}${a.renews_at ? `, next renewal ${a.renews_at}` : ""}`;
+}
+
+function premiumLines(e: PremiumEsimT): string[] {
+  const lines = [
+    `  Plan:          ${PLAN_NAME[e.plan_type]}, ${months(e.term_months)} a term`,
+    `  Status:        ${e.status}${STATUS_NOTE[e.status]}`,
+    `  Term ends:     ${e.term_ends_at ?? "(not started yet)"}`,
+  ];
+  if (e.renewal_pending) {
+    lines.push(`  Renewal:       charged and still being confirmed - poll get_esim_status until renewal_pending is false`);
+  }
+  if (e.status !== "closed" && e.renewal_options.length > 0) {
+    lines.push(`  Renew for:     ${e.renewal_options.map((o) => `${months(o.months)} ${formatUsd(o.price_cents)}`).join(", ")}`);
+  }
+  lines.push(
+    `  Auto-renew:    ${autoRenewText(e)}`,
+    `  Install code:  ${e.install_code_shown ? "shown before" : "not shown yet"}`,
+  );
+  return lines;
+}
+
+/** A list_orders summary for a Premium eSIM. */
+export function premiumOrderSummary(e: PremiumEsimT): string {
+  return [
+    `${PLAN_NAME[e.plan_type]} ${months(e.term_months)}`,
+    e.term_ends_at ? `term ends ${e.term_ends_at.slice(0, 10)}` : null,
+    e.renewal_pending ? "renewal pending" : null,
+    e.auto_renew.enabled ? "auto-renew on" : null,
+  ].filter(Boolean).join(", ");
+}
+
+async function searchPremiumPlans(ctx: ToolContext, args: SearchEsimPlansArgs): Promise<ToolResult> {
+  const data = await callApi<{ plans: unknown[]; number_countries: unknown[] }>(ctx.http, "GET", "/v1/premium_esim_plans");
+  const plans = z.array(PremiumEsimPlan).parse(data.plans);
+  const countries = z.array(PremiumNumberCountry).parse(data.number_countries);
+  const ignored = (["country", "min_data_gb", "min_days", "has_5g", "has_hotspot", "query", "cursor"] as const)
+    .filter((k) => args[k] !== undefined);
+  const lines = [
+    `Premium eSIMs: one long-term line with unlimited data and phone numbers, one payment per term, at this account's prices:`,
+  ];
+  for (const type of PremiumPlanType.options) {
+    lines.push(``, `  ${PLAN_NAME[type]} (plan_type '${type}'; ${type === "data" ? "its numbers receive SMS" : "its numbers also make and receive calls"}):`);
+    for (const p of plans.filter((x) => x.plan_type === type)) {
+      lines.push(
+        `    ${months(p.months).padEnd(9)} ${formatUsd(p.price_cents).padStart(9)}   up to ${p.numbers_included} number${p.numbers_included === 1 ? "" : "s"} at a time` +
+        `${p.available ? "" : "   (not available right now)"}`,
+      );
+    }
+  }
+  lines.push(``, `  First number (number_country): ${countries.map((c) => `${c.code} ${c.name}`).join(", ")}. Further numbers are added in the dashboard.`);
+  if (ignored.length > 0) lines.push(``, `  Not applied to Premium plans: ${ignored.join(", ")}.`);
+  lines.push(
+    ``,
+    `Next: show the user the plan, term and price; the term starts at purchase and cannot be cancelled. ` +
+    `Only with their explicit go-ahead, call purchase_premium_esim with plan_type, months, number_country and that price as max_price_cents.`,
+  );
+  return structuredOk(lines.join("\n"), { premium_plans: plans, number_countries: countries });
+}
+
+/** Why a Premium install code or numbers read failed. These reads never charge, so a lost answer is safe to ask again. */
+function premiumReadFailure(ctx: ToolContext, err: HttpError | NetworkError): string {
+  if (err instanceof NetworkError || err.code === "UNKNOWN_ERROR" || err.code === "INTERNAL_ERROR") {
+    return "no clear answer came back; nothing was charged, so it can be asked again";
+  }
+  return mapApiError(err, ctx);
+}
+
+const NOT_READABLE: Record<"setting_up" | "closed", string> = {
+  setting_up: "not ready yet (poll get_esim_status until it is active)",
+  closed: "not available (the eSIM is closed; contact support)",
+};
+
+/** include_numbers: the numbers on the eSIM, read live. A setting_up or closed eSIM has none to read. */
+async function readPremiumNumbers(ctx: ToolContext, e: PremiumEsimT): Promise<{ lines: string[]; numbers: PremiumNumbersT | null }> {
+  if (e.status === "setting_up" || e.status === "closed") return { lines: [`  Numbers:       ${NOT_READABLE[e.status]}`], numbers: null };
+  let n: PremiumNumbersT;
+  try {
+    n = z.object({ numbers: PremiumNumbers }).parse(await callApi<unknown>(ctx.http, "GET", path`/v1/premium_esims/${e.id}/numbers`)).numbers;
+  } catch (err) {
+    if (err instanceof HttpError || err instanceof NetworkError) {
+      return { lines: [`  Numbers:       could not be read (${premiumReadFailure(ctx, err)})`], numbers: null };
+    }
+    throw err;
+  }
+  const lines = n.numbers.length > 0
+    ? [
+        `  Numbers (${n.numbers.length}):`,
+        ...n.numbers.map((x) => `    ${x.number} (${x.country}, ${x.capability === "calls_sms" ? "calls and SMS" : "SMS"}${x.caller_id ? ", Caller ID" : ""})`),
+      ]
+    : [`  Numbers:       none on the eSIM now`];
+  lines.push(
+    n.allowance
+      ? `    In use: ${n.allowance.in_use} of ${n.allowance.allowed}; ${n.allowance.additions_left} more can be added this term`
+      : `    No term is active, so no number can be added`,
+  );
+  if (n.one_time_call) lines.push(`    One-Time Call: ${n.one_time_call.on ? "on" : "off"}${n.one_time_call.locked ? " (cannot be switched right now)" : ""}`);
+  lines.push(`    Numbers, Caller ID and One-Time Call are changed in the dashboard.`);
+  return { lines, numbers: n };
+}
+
+// Every answer that carries a Premium eSIM, checked whole: a missing or null
+// data block is a parse error too, not a crash.
+const PremiumEsimAnswer = z.object({ premium_esim: PremiumEsim });
+
+async function getPremiumEsimStatus(ctx: ToolContext, args: EsimStatusArgs): Promise<ToolResult> {
+  const e = PremiumEsimAnswer.parse(await callApi<unknown>(ctx.http, "GET", path`/v1/premium_esims/${args.esim_id}`)).premium_esim;
+  const numbers = args.include_numbers ? await readPremiumNumbers(ctx, e) : null;
+  const text = [`Premium eSIM ${e.id}${orderSuffix(e.display_id)}`, ``, ...premiumLines(e)];
+  if (e.status === "active" && !e.install_code_shown) {
+    text.push(``, `  To install: get_premium_install_code (Manage access; it marks the eSIM installed for good).`);
+  }
+  if (args.include_qr) {
+    text.push(``, `  QR code:       a Premium eSIM's QR comes with its install code, from get_premium_install_code.`);
+  }
+  if (numbers) text.push(``, ...numbers.lines);
+  return structuredOk(text.join("\n"), { premium_esim: e, ...(numbers ? { numbers: numbers.numbers } : {}) });
+}
+
+// ── get_premium_install_code ────────────────────────────────────────────────
+
+export const PremiumInstallOutput = outputObject({ esim_id: z.string(), install: PremiumInstall });
+
+/** The refusal text for a failed install code read, or null to let wrapToolErrors map it. */
+function installReadRefusal(err: unknown): string | null {
+  // No clear answer: the read charges nothing and the code is always the same.
+  if (err instanceof NetworkError || (err instanceof HttpError && (err.code === "UNKNOWN_ERROR" || err.code === "INTERNAL_ERROR"))) {
+    return "No clear answer came back, so the install code was not shown. Nothing was charged, and the code is always the same: call again to read it.";
+  }
+  if (err instanceof HttpError && err.code === "ESIM_NOT_ACTIVE") {
+    return (
+      `This eSIM has no install code to read now: it is still being set up (poll get_esim_status until it is active) or its term ` +
+      `has ended (renew it first). Nothing was read or changed.${err.requestId ? ` (request_id: ${err.requestId})` : ""}`
+    );
+  }
+  return null;
+}
+
+/**
+ * The install code of an active Premium eSIM: the text, then the QR image.
+ * Reading it marks the eSIM installed for good, so below Manage it is refused
+ * here, before any call. The code is never logged; a failed image read leaves
+ * the text.
+ */
+export const getPremiumInstallCodeHandler = (ctx: ToolContext) =>
+  wrapToolErrors(ctx, async (args: { esim_id: string }): Promise<ToolResult> => {
+    if (!levelAllows(ctx.level, "manage")) {
+      return toolError(
+        `Reading a Premium eSIM's install code needs Manage access, because it marks the eSIM as installed for good, and this server has ` +
+        `${LEVEL_LABEL[ctx.level]} access. Nothing was read or changed. Only the account owner can change the access level ${levelSetAt(ctx)}.`,
+      );
+    }
+    const url = path`/v1/premium_esims/${args.esim_id}/install_code`;
+    let install: PremiumInstallT;
+    try {
+      install = z.object({ install: PremiumInstall }).parse(await callApi<unknown>(ctx.http, "POST", url)).install;
+    } catch (err) {
+      const refusal = installReadRefusal(err);
+      if (refusal) return toolError(refusal);
+      throw err;
+    }
+    const text = [
+      `Install code of Premium eSIM ${args.esim_id}. It is now marked installed for good. ` +
+      `Treat the code like a password: anyone who has it can install this eSIM.`,
+      ``,
+      `  LPA string:      ${install.lpa}`,
+      ...(install.smdp_address ? [`  SM-DP+ address:  ${install.smdp_address}`] : []),
+      ...(install.activation_code ? [`  Activation code: ${install.activation_code}`] : []),
+      `  Install:         scan the QR image, or enter the LPA string (or the address and code) on the phone`,
+    ];
+    const structured = { esim_id: args.esim_id, install };
+    try {
+      const res = await ctx.http.request("POST", `${url}?format=png`, { expectBinary: true });
+      if (res.binary) {
+        text.push(`  QR code:         attached as an image; scan it with the phone's camera to install.`);
+        return structuredWithImage(text.join("\n"), structured, { mimeType: "image/png", base64: res.binary.toString("base64") });
+      }
+      text.push(`  QR code:         could not be read (no image came back); install with the LPA string above`);
+    } catch (err) {
+      if (!(err instanceof HttpError || err instanceof NetworkError)) throw err;
+      text.push(`  QR code:         could not be read (${premiumReadFailure(ctx, err)}); install with the LPA string above`);
+    }
+    return structuredOk(text.join("\n"), structured);
+  });
+
+// ── purchase_premium_esim / renew_premium_esim ──────────────────────────────
+
+export const PremiumEsimOutput = outputObject({ premium_esim: PremiumEsim });
+
+export const purchasePremiumEsimHandler = (ctx: ToolContext) =>
+  wrapToolErrors(ctx, async (args: {
+    plan_type: PremiumPlanType;
+    months: PremiumTermMonths;
+    number_country: string;
+    max_price_cents: number;
+    auto_renew?: boolean;
+  }): Promise<ToolResult> => {
+    const max = args.max_price_cents;
+    // The renewals auto_renew schedules are charged later, outside a session
+    // budget (the per-order limit is covered: the cap is the price charged,
+    // which max_price_cents bounds).
+    if (args.auto_renew && ctx.guard.budgetCents !== null) {
+      return toolError(`${ctx.guard.autoRenewRefusal(null)} Buy it with auto_renew=false instead.`);
+    }
+    // The API enforces max_price_cents: above it, PRICE_OVER_CAP and no charge.
+    const e = await ctx.guard.run(max, async () => {
+      const out = await callApi<unknown>(ctx.http, "POST", "/v1/premium_esims", {
+        body: {
+          plan_type: args.plan_type,
+          months: args.months,
+          number_country: args.number_country.toUpperCase(),
+          max_price_cents: max,
+          auto_renew: args.auto_renew ?? false,
+        },
+        idempotencyKey: newIdempotencyKey(),
+      });
+      const value = PremiumEsimAnswer.parse(out).premium_esim;
+      // The answer carries no charged amount; the charge is at most the price the user approved.
+      return { value, chargedCents: max };
+    });
+    const text = [
+      `Premium eSIM purchased: ${e.id}${orderSuffix(e.display_id)}`,
+      ``,
+      ...premiumLines(e),
+      `  Charged:       this account's price for the plan, at most ${formatUsd(max)} (max_price_cents)`,
+      ``,
+      e.status === "setting_up"
+        ? `It is charged and still being set up; that is not an error. Poll get_esim_status(esim_id="${e.id}") every few seconds until it is active, ` +
+          `then read the install code with get_premium_install_code. Do not buy again meanwhile: if it cannot be set up, it leaves the list and the full charge goes back to the balance.`
+        : `Next: get_premium_install_code(esim_id="${e.id}") returns the install code and QR image when the user is ready to install ` +
+          `(Manage access; it marks the eSIM installed for good), and get_esim_status with include_numbers=true its phone numbers.`,
+    ].join("\n");
+    return structuredOk(text, { premium_esim: e });
+  });
+
+export const renewPremiumEsimHandler = (ctx: ToolContext) =>
+  wrapToolErrors(ctx, async (args: { esim_id: string; months: PremiumTermMonths; max_price_cents: number }): Promise<ToolResult> => {
+    const max = args.max_price_cents;
+    // The API enforces max_price_cents: above it, PRICE_OVER_CAP and no charge.
+    const e = await ctx.guard.run(max, async () => {
+      const out = await callApi<unknown>(ctx.http, "POST", path`/v1/premium_esims/${args.esim_id}/renew`, {
+        body: { months: args.months, max_price_cents: max },
+        idempotencyKey: newIdempotencyKey(),
+      });
+      const value = PremiumEsimAnswer.parse(out).premium_esim;
+      // The answer carries no charged amount; the charge is at most the price the user approved.
+      return { value, chargedCents: max };
+    });
+    const head = e.renewal_pending
+      ? `Renewal of ${e.id} for ${months(args.months)} is charged and still being confirmed; that is not an error. ` +
+        `Poll get_esim_status until renewal_pending is false: the term end then moves, or, if the renewal could not be completed, ` +
+        `the full charge goes back to the balance. Do not renew again meanwhile.`
+      : `Renewed ${e.id} for ${months(args.months)}. The term now ends ${e.term_ends_at ?? "(unknown)"}.`;
+    const text = [
+      head,
+      ``,
+      ...premiumLines(e),
+      `  Charged:       this account's price for the term, at most ${formatUsd(max)} (max_price_cents)`,
+    ].join("\n");
+    return structuredOk(text, { premium_esim: e });
+  });
+
+/**
+ * toggle_auto_renew with a pes_ id. Turning it on commits the balance to
+ * renewals, so it needs the renewal price the user approved (each automatic
+ * renewal is capped at it) and passes the owner's limits first. Turning it off
+ * is always allowed. Callers wrap it in wrapToolErrors.
+ */
+export async function setPremiumAutoRenew(ctx: ToolContext, id: string, enabled: boolean, max?: number): Promise<ToolResult> {
+  if (enabled) {
+    if (max === undefined) {
+      return toolError(
+        "Turning auto-renew on for a Premium eSIM needs max_price_cents: the renewal price of its current term (get_esim_status, Renew for) " +
+        "that you showed the user and they approved. Every automatic renewal is capped at it. Nothing was changed.",
+      );
+    }
+    if (ctx.guard.limitsAutoRenew) {
+      const refusal = ctx.guard.autoRenewRefusal(max);
+      if (refusal) return toolError(refusal);
+    }
+  }
+  // Explicit state, so a retry can never flip it back - no idempotency key needed.
+  const out = await callApi<unknown>(ctx.http, "POST", path`/v1/premium_esims/${id}/auto_renew`, {
+    body: enabled ? { enabled: true, max_price_cents: max } : { enabled: false },
+  });
+  const e = PremiumEsimAnswer.parse(out).premium_esim;
+  const text = e.auto_renew.enabled
+    ? `Auto-renew on ${e.id} is now ${autoRenewText(e)}. It renews the same term 24 hours before the term ends, charged to your balance; ` +
+      `if the price rises above the cap, auto-renew turns itself off instead of charging more.`
+    : `Auto-renew on ${e.id} is now off. The term ends ${e.term_ends_at ?? "(not started yet)"} unless renewed with renew_premium_esim.`;
+  return structuredOk(text, { premium_esim: e });
+}
+
 // ── registration ────────────────────────────────────────────────────────────
 
 export function registerEsimTools(server: McpServer, ctx: ToolContext) {
@@ -283,18 +643,20 @@ export function registerEsimTools(server: McpServer, ctx: ToolContext) {
     level: "view",
     title: "Search eSIM plans",
     description:
-      "Search prepaid eSIM data plans for travel by country or region: data allowance, validity, price, 5G, hotspot, calls/SMS and top-up support. " +
-      "Results are paged - pass cursor for more. Next: show the user the plan and price, then purchase_esim with the prod_ id and that price as max_price_cents.",
+      "Search prepaid eSIM data plans for travel by country or region: data, validity, price, 5G, hotspot, calls/SMS and top-ups. " +
+      "Paged (cursor). Next: show the user the plan and price, then purchase_esim with the prod_ id and that price as max_price_cents. " +
+      "For a long-term line with real phone numbers, premium=true lists the six Premium eSIM plans (Data or Calls & Data, 1, 6 or 12 months) at your prices, " +
+      "with the numbers each term includes and the first number's countries; the other filters do not apply.",
     inputSchema: {
+      premium: z.boolean().optional().describe("true: the Premium eSIM plans instead; other filters are ignored"),
       country: z.string().regex(/^[A-Za-z]{2}$/, "Expected a 2-letter ISO country code").optional()
-        .describe("ISO-3166 country code, any case (e.g. 'JP'): plans that cover this country"),
+        .describe("2-letter code, any case (e.g. 'JP'): plans covering it"),
       min_data_gb: z.number().min(0).optional(),
       min_days: z.number().int().min(0).optional(),
       has_5g: z.boolean().optional(),
       has_hotspot: z.boolean().optional(),
       query: z.string().optional().describe(
-        "Case-insensitive substring of the plan name. A plan is named after the countries it covers " +
-        "('Japan', 'Australia, New Zealand') or its region ('Europe · 36 countries'), so search a country or region name (e.g. 'Japan', 'Europe')",
+        "Part of the plan name, any case. Plans are named for their countries ('Japan', 'Australia, New Zealand') or region ('Europe · 36 countries')",
       ),
       limit: z.number().int().min(1).max(50).default(20),
       cursor: z.string().optional(),
@@ -308,9 +670,10 @@ export function registerEsimTools(server: McpServer, ctx: ToolContext) {
     level: "buy",
     title: "Buy an eSIM",
     description:
-      "Buy an eSIM data plan, charged to your balance immediately. It cannot be cancelled through this server once issued. " +
-      "Requires max_price_cents: the price from search_esim_plans that you showed the user and they approved; if the price is now higher, nothing is charged and the new price comes back to re-confirm. " +
-      "Returns the esim_ id with install details (LPA string, SM-DP+ address, activation code); if it is still processing, poll get_esim_status. get_esim_status with include_qr=true returns the QR image.",
+      "Buy an eSIM data plan, charged to your balance immediately; it cannot be cancelled through this server once issued. " +
+      "Requires max_price_cents: the price from search_esim_plans the user approved. " +
+      "Returns the esim_ id and install details (LPA string, SM-DP+ address, activation code); if still processing, poll get_esim_status " +
+      "(include_qr=true adds the QR image).",
     inputSchema: {
       plan_id: EsimProductId.describe("prod_... id from search_esim_plans"),
       max_price_cents: MaxPriceCents,
@@ -324,11 +687,13 @@ export function registerEsimTools(server: McpServer, ctx: ToolContext) {
     level: "view",
     title: "eSIM status, usage and QR code",
     description:
-      "Read an eSIM's status, expiry, install details (LPA string) and data usage for every package on it (the base plan plus any top-ups), with an eSIM-level total. " +
-      "With include_qr=true it also returns the activation QR code as an image, which most clients show inline for the user to scan.",
+      "Read an eSIM's status, expiry, install details (LPA string) and data usage per package (base plan and top-ups) with a total; include_qr=true adds the QR image. " +
+      "A Premium eSIM (pes_...) shows status, term end, renewal prices and auto-renew; include_numbers=true adds its phone numbers " +
+      "(a live read, 6 a minute per account shared with get_premium_install_code). Its install code and QR come from get_premium_install_code.",
     inputSchema: {
-      esim_id: EsimId.describe("esim_... id from purchase_esim or list_orders"),
-      include_qr: z.boolean().default(false).describe("Also return the activation QR code as a PNG image (completed eSIMs; top-ups have none)"),
+      esim_id: AnyEsimId.describe("esim_... (data plan) or pes_... (Premium eSIM) id from a purchase or list_orders"),
+      include_qr: z.boolean().default(false).describe("esim_ ids: also the activation QR as a PNG (completed eSIMs; top-ups have none)"),
+      include_numbers: z.boolean().default(false).describe("pes_ ids: also its phone numbers, room for more and One-Time Call"),
     },
     outputSchema: EsimStatusOutput,
     annotations: READ_ONLY,
@@ -340,15 +705,76 @@ export function registerEsimTools(server: McpServer, ctx: ToolContext) {
     title: "Browse or buy eSIM top-ups",
     description:
       "Add data to an existing eSIM. Without topup_product_id: lists compatible top-ups with prices (no charge). " +
-      "With topup_product_id: buys that top-up, charged to your balance immediately; requires max_price_cents (the top-up price you showed the user and they approved).",
+      "With it: buys that top-up, charged to your balance immediately; requires max_price_cents (the top-up price the user approved).",
     inputSchema: {
       esim_id: EsimId.describe("esim_... id of the eSIM to top up"),
       topup_product_id: EsimProductId.optional().describe("prod_... id from the top-up list; omit to browse"),
       max_price_cents: MaxPriceCents.optional().describe(
-        "Required with topup_product_id: the top-up price you showed the user and they approved, in US cents. Refused uncharged if the price is higher.",
+        "Required with topup_product_id: the top-up price the user approved, in US cents; refused uncharged if higher",
       ),
     },
     outputSchema: TopupEsimOutput,
     annotations: SPENDS,
   }, topupEsimHandler(ctx));
+
+  defineTool(server, ctx, "purchase_premium_esim", {
+    group: "esim",
+    level: "buy",
+    title: "Buy a Premium eSIM",
+    description:
+      "Buy a Premium eSIM: a long-term line with unlimited data and phone numbers, charged to your balance immediately for one term. " +
+      "The term starts at purchase, not at install; a final sale, it cannot be cancelled. " +
+      "Get the user's explicit go-ahead first, even in auto-mode. " +
+      "Requires max_price_cents: the price from search_esim_plans premium=true the user approved. " +
+      "Returns a pes_ id; setting_up (a 202) is not an error: poll get_esim_status until active, then read the install code with get_premium_install_code. " +
+      "After an uncertain answer, check get_esim_status or list_orders before buying again.",
+    inputSchema: {
+      plan_type: PremiumPlanType.describe("'data' (numbers receive SMS) or 'calls_data' (numbers also make and receive calls)"),
+      months: PremiumTermMonths.describe("Term: 1, 6 or 12 months"),
+      number_country: z.string().regex(/^[A-Za-z]{2}$/, "Expected a 2-letter country code")
+        .describe("The first number's country, from search_esim_plans premium=true (e.g. 'GB')"),
+      max_price_cents: MaxPriceCents,
+      auto_renew: z.boolean().default(false).describe(
+        "Renew the same term 24 hours before it ends, capped at the price charged (ask the user first); an app connection can never turn it on (refused, nothing charged)",
+      ),
+    },
+    outputSchema: PremiumEsimOutput,
+    annotations: SPENDS,
+  }, purchasePremiumEsimHandler(ctx));
+
+  defineTool(server, ctx, "renew_premium_esim", {
+    group: "esim",
+    level: "buy",
+    title: "Renew a Premium eSIM",
+    description:
+      "Renew a Premium eSIM (pes_...) for its current term length or longer, charged to your balance immediately; an ended one can be renewed too. " +
+      "It cannot be cancelled. Get the user's explicit go-ahead first, even in auto-mode. " +
+      "Requires max_price_cents: that term's price from get_esim_status (Renew for) the user approved. " +
+      "A renewal still being confirmed (renewal_pending, a 202) is not an error: poll get_esim_status until renewal_pending is false. " +
+      "After an uncertain answer, check get_esim_status before renewing again.",
+    inputSchema: {
+      esim_id: PremiumEsimId.describe("pes_... id from purchase_premium_esim or list_orders"),
+      months: PremiumTermMonths.describe("Term: 1, 6 or 12 months; the current length or longer"),
+      max_price_cents: MaxPriceCents,
+    },
+    outputSchema: PremiumEsimOutput,
+    annotations: SPENDS,
+  }, renewPremiumEsimHandler(ctx));
+
+  defineTool(server, ctx, "get_premium_install_code", {
+    group: "esim",
+    level: "manage",
+    title: "Premium eSIM install code and QR",
+    description:
+      "Read a Premium eSIM's install code: the LPA string (with its SM-DP+ address and activation code when present) and the QR image to scan. " +
+      "Reading it marks the eSIM installed for good, so call it only when the user is ready to install; the code is always the same and can be read again. " +
+      "Needs Manage access and an active eSIM (while it is setting_up, poll get_esim_status). Treat the code like a password. " +
+      "A live read, 6 a minute per account shared with get_esim_status include_numbers; the code and its image count as two.",
+    inputSchema: {
+      esim_id: PremiumEsimId.describe("pes_... id from purchase_premium_esim or list_orders"),
+    },
+    outputSchema: PremiumInstallOutput,
+    // Not a read: it marks the eSIM installed for good. Reading it again changes nothing more.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  }, getPremiumInstallCodeHandler(ctx));
 }

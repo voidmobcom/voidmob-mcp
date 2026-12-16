@@ -6,7 +6,7 @@ Every error is `{"success": false, "error": {"code", "message", "request_id", "d
 
 - **No response** (client timeout, dropped connection, unreadable body): send the same request again with the **same** `Idempotency-Key` and the same body. You get the original outcome and are never charged twice. `409 IDEMPOTENCY_REPLAY_IN_FLIGHT` means it is still running or the first attempt was dropped before it finished: wait `Retry-After` (5 s) and repeat once. If it still says this, check the order lists and `GET /me`; buy with a new key only once they show nothing was bought.
 - **An error response**: that outcome is final for that key (a retry with the same key replays it). A new attempt needs a new key, and a new approval if the price changed. One exception: `SERVICE_UNAVAILABLE` on `POST /deposits` created nothing, so the same key may retry.
-- **A 5xx on a purchase**: do not assume nothing happened. Check the matching list (`GET /verifications?status=waiting_for_code`, `/rentals`, `/dedicated/numbers`, `/proxies`, `/esims`) and `GET /me` before any new attempt.
+- **A 5xx on a purchase**: do not assume nothing happened. Check the matching list (`GET /verifications?status=waiting_for_code`, `/rentals`, `/dedicated/numbers`, `/proxies`, `/esims`, `/premium_esims`) and `GET /me` before any new attempt.
 
 ## Codes
 
@@ -21,7 +21,7 @@ Every error is `{"success": false, "error": {"code", "message", "request_id", "d
 | `INSUFFICIENT_BALANCE` | 402 | Balance below the price | Stop. Tell the user the price and balance, and offer to add funds: a deposit (ask which coin and how much) or https://dashboard.voidmob.com/wallet. Then a new key. |
 | `DEPOSIT_LIMIT_REACHED` | 429 | Too many open deposits (`details.reason` `open_deposits`) or too many created in 24 hours (`daily_deposits`); `details.limit` is the limit | Nothing was created. Reuse an open deposit (`GET /deposits`), or wait until one is paid or expires. |
 | `ORDER_LIMIT_EXCEEDED`, `DAILY_SPEND_CAP_EXCEEDED` | 402 | Over the owner's per-order limit, or the daily limit over a rolling 24 hours, net of refunds | Nothing was charged. `details.limit_cents` and `details.remaining_cents` say how much is allowed; `details.settings_url` is where the owner raises it. Retry only after a raise, with a new key. |
-| `PRICE_OVER_CAP` | 409 | Live price above `max_price_cents` (SMS, rentals, numbers, eSIM) | `details.available_price_cents` is the current price. Show it, ask again, retry with a new key. Nothing was charged. |
+| `PRICE_OVER_CAP` | 409 | Live price above `max_price_cents` (SMS, rentals, numbers, eSIM, Premium eSIM) | `details.available_price_cents` is the current price. Show it, ask again, retry with a new key. Nothing was charged. |
 | `PRICE_MISMATCH` | 409 | Proxy price above `max_price_cents` | Re-read the plan or `next_renewal_price_cents`, ask again, new key. Nothing was charged. |
 | `SERVICE_OUT_OF_STOCK` | 503 | No stock | `details.reason`: `no_stock` = try in a minute or two, or another option; `throttled` = wait `details.retry_after_seconds`. Dedicated proxy or number: pick another plan or country. |
 | `OUT_OF_STOCK_AT_PRICE` | 503 | Nothing within your cap | Retry later or, with approval, a higher cap. |
@@ -48,8 +48,9 @@ Every error is `{"success": false, "error": {"code", "message", "request_id", "d
 | `PROXY_LIST_LIMIT_EXCEEDED` | 409 | 100 lists on this package | Delete unused lists. |
 | `PROVISIONING_FAILED` | 502 | Proxy could not be set up | Refunded automatically. Ask before trying again with a new key. |
 | `PARENT_ORDER_NOT_ACTIVE`, `TOPUP_INCOMPATIBLE` | 409 | eSIM cannot take this top-up | Re-list `GET /esims/{id}/topups`, or buy a new eSIM. |
-| `ESIM_NOT_ACTIVE` | 422 | eSIM still processing or ended | Poll the order; usage works once it is installed and active. |
-| `ESIM_GONE` | 410 | eSIM cancelled or refunded | `details.new_status` says which. |
+| `ESIM_NOT_ACTIVE` | 422 | eSIM still processing or ended; a Premium eSIM still `setting_up` (or `ended`, for its install code) | Poll the order; usage works once it is installed and active. Renew an ended Premium eSIM before reading its install code. |
+| `ESIM_GONE` | 410 | eSIM cancelled or refunded; a Premium eSIM `closed` | `details.new_status` says which. A closed Premium eSIM can no longer be renewed or managed: the user contacts support. |
+| `RENEWAL_IN_PROGRESS` | 409 | An earlier renewal of this Premium eSIM is still being confirmed | Nothing was charged. Poll the eSIM (MCP: `get_esim_status`) until `renewal_pending` is `false`; resend with the same key only if the user still wants another term. |
 | `USAGE_UNAVAILABLE` | 503 | Usage temporarily unreadable | Retry in a few minutes. |
 | `VERIFICATION_NOT_FOUND`, `PROXY_NOT_FOUND`, `PROXY_PLAN_NOT_FOUND`, `PROXY_LIST_NOT_FOUND`, `PRODUCT_NOT_FOUND`, `ESIM_NOT_FOUND`, `PARENT_ORDER_NOT_FOUND`, `WEBHOOK_ENDPOINT_NOT_FOUND`, `NOT_FOUND` | 404 | Unknown id or not this account | Check the id prefix and re-list. |
 | `SERVICE_UNAVAILABLE`, `INTERNAL_ERROR`, any other 5xx | 500-504 | Temporary failure | Reads: retry with backoff. Purchases: see "A 5xx on a purchase" above. |

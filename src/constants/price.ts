@@ -11,6 +11,6 @@ export const MaxPriceCents = z
   .positive()
   .max(1_000_000)
   .describe(
-    "The price you showed the user and they approved, in US cents (e.g. 250 = $2.50). " +
-    "Nothing is charged if the current price is higher; the new price comes back so you can ask the user again.",
+    "The price you showed the user and they approved, in US cents (250 = $2.50); " +
+    "if it is now higher, nothing is charged and the new price comes back.",
   );

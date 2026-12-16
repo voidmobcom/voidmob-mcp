@@ -267,6 +267,75 @@ export const EsimUsage = z.object({
 });
 export type EsimUsage = z.infer<typeof EsimUsage>;
 
+// ── Premium eSIMs (/v1/premium_esim_plans, /v1/premium_esims) ───────────────
+
+export const PremiumPlanType = z.enum(["data", "calls_data"]);
+export type PremiumPlanType = z.infer<typeof PremiumPlanType>;
+export const PremiumTermMonths = z.literal([1, 6, 12]);
+export type PremiumTermMonths = z.infer<typeof PremiumTermMonths>;
+
+// One of the six plans at the account's own price; available=false while it cannot be bought.
+export const PremiumEsimPlan = z.object({
+  plan_type: PremiumPlanType,
+  months: PremiumTermMonths,
+  price_cents: z.number().int(),
+  currency: z.literal("USD"),
+  numbers_included: z.number().int(),
+  available: z.boolean(),
+});
+export type PremiumEsimPlan = z.infer<typeof PremiumEsimPlan>;
+
+// Where the first number can be picked at purchase.
+export const PremiumNumberCountry = z.object({ code: z.string(), name: z.string() });
+export type PremiumNumberCountry = z.infer<typeof PremiumNumberCountry>;
+
+export const PremiumEsim = z.object({
+  id: z.string().regex(/^pes_/),
+  display_id: z.string(),
+  plan_type: PremiumPlanType,
+  term_months: PremiumTermMonths,
+  status: z.enum(["setting_up", "active", "ended", "closed"]),
+  // Null while setting_up.
+  term_ends_at: z.string().nullable(),
+  // A renewal is charged and still being confirmed.
+  renewal_pending: z.boolean(),
+  install_code_shown: z.boolean(),
+  created_at: z.string(),
+  currency: z.literal("USD"),
+  // What renewing costs, per term this eSIM can be renewed for (its own or longer).
+  renewal_options: z.array(z.object({ months: PremiumTermMonths, price_cents: z.number().int() })),
+  auto_renew: z.object({
+    enabled: z.boolean(),
+    cap_cents: z.number().int().nullable(),
+    renews_at: z.string().nullable(),
+    off_reason: z.string().nullable(),
+    above_cap: z.boolean(),
+  }),
+});
+export type PremiumEsim = z.infer<typeof PremiumEsim>;
+
+// The install code: lpa is the whole activation string; the other two are split from it and can be null.
+export const PremiumInstall = z.object({
+  lpa: z.string(),
+  smdp_address: z.string().nullable(),
+  activation_code: z.string().nullable(),
+});
+export type PremiumInstall = z.infer<typeof PremiumInstall>;
+
+export const PremiumNumbers = z.object({
+  numbers: z.array(z.object({
+    number: z.string(),
+    country: z.string(),
+    capability: z.enum(["calls_sms", "sms"]),
+    caller_id: z.boolean(),
+  })),
+  // Null while no term is active.
+  allowance: z.object({ in_use: z.number().int(), allowed: z.number().int(), additions_left: z.number().int() }).nullable(),
+  // Null on a Data eSIM.
+  one_time_call: z.object({ on: z.boolean(), locked: z.boolean() }).nullable(),
+});
+export type PremiumNumbers = z.infer<typeof PremiumNumbers>;
+
 // ── Proxies ──────────────────────────────────────────────────────────────────
 
 export const ProxyGateway = z.object({

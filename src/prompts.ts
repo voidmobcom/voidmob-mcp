@@ -67,12 +67,13 @@ export function registerPrompts(server: McpServer, ctx: ToolContext): void {
 
   if (ctx.toolsets.has("esim")) {
     server.registerPrompt(
-      "buy_travel_esim",
+      "buy_private_esim",
       {
-        title: "Buy a travel eSIM",
-        description: "Find and buy an eSIM data plan for a destination and get the install details.",
+        title: "Buy a private eSIM",
+        description:
+          "Recommend an eSIM data plan for a trip or a Premium eSIM for a long-term line with real numbers, then buy it and get the install details.",
         argsSchema: z.object({
-          destination: z.string().describe("Country (2-letter ISO code such as JP) or region (e.g. Europe)"),
+          destination: z.string().optional().describe("Where a data plan is for: a country (2-letter ISO code such as JP) or a region (e.g. Europe)"),
           days: z.string().optional().describe("Trip length in days"),
           data_gb: z.string().optional().describe("Data needed in GB"),
         }),
@@ -80,12 +81,22 @@ export function registerPrompts(server: McpServer, ctx: ToolContext): void {
       ({ destination, days, data_gb }) =>
         user(
           [
-            `Find me a travel eSIM for ${destination}${days ? `, ${days} days` : ""}${data_gb ? `, about ${data_gb} GB` : ""}.`,
-            `1. Call search_esim_plans (country='${destination}' for a 2-letter code, otherwise query='${destination}')` +
-              `${days ? ` with min_days=${days}` : ""}${data_gb ? ` and min_data_gb=${data_gb}` : ""}. Show 2-3 good options with coverage, data, validity and price.`,
-            `2. Tell me it cannot be cancelled once issued and that my phone must support eSIM. ${CONFIRM}`,
-            `3. Call purchase_esim with the prod_ id and max_price_cents. If it is processing, poll get_esim_status until completed.`,
-            `4. Give me the install details: the LPA string, and the QR code from get_esim_status with include_qr=true.`,
+            `Help me get an eSIM${destination ? ` for ${destination}` : ""}${days ? `, ${days} days` : ""}${data_gb ? `, about ${data_gb} GB` : ""}.`,
+            `1. Unless I said already, ask what I need: mobile data for a trip, or a long-term private line with real phone numbers. Then recommend one; neither needs ID.`,
+            `   - An eSIM data plan: prepaid data for a set number of days in the countries it covers.`,
+            `   - A Premium eSIM: one line for 1, 6 or 12 months with unlimited data that leaves through the Private Gateway ` +
+              `(websites and apps see the gateway's IP and region, not the local network's) and real phone numbers ` +
+              `(Data: its numbers receive SMS; Calls & Data: they also make and receive calls).`,
+            `2. Quote. Data plan: call search_esim_plans (` +
+              (destination ? `country='${destination}' for a 2-letter code, otherwise query='${destination}'` : `ask where I am going, then country= for a 2-letter code or query= for a region`) +
+              `${days ? `, min_days=${days}` : ""}${data_gb ? `, min_data_gb=${data_gb}` : ""}) and show 2-3 good options with coverage, data, validity and price. ` +
+              `Premium: call search_esim_plans with premium=true, show the plans that fit with their price and numbers included, and ask which country the first number should be in.`,
+            `3. Tell me it cannot be cancelled once bought and that my phone must support eSIM; for a Premium eSIM, that the term starts at purchase, not at install. ${CONFIRM}`,
+            `4. Buy. Data plan: purchase_esim with the prod_ id and max_price_cents; if it is processing, poll get_esim_status until completed. ` +
+              `Premium: purchase_premium_esim with plan_type, months, number_country and max_price_cents; if it is setting_up, poll get_esim_status until active.`,
+            `5. Install. Data plan: give me the LPA string, and the QR code from get_esim_status with include_qr=true. ` +
+              `Premium: once I am ready to install, call get_premium_install_code (this marks the eSIM installed for good) ` +
+              `and give me the LPA string and the QR code; get_esim_status with include_numbers=true lists its numbers.`,
           ].join("\n"),
         ),
     );

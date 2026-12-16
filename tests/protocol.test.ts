@@ -18,9 +18,9 @@ const sc = (r: Result) => r.structuredContent as Record<string, any>;
 
 const WRITE_TOOLS = [
   "rent_number", "keep_number", "cancel_rental", "reuse_number", "re_rent_rental", "toggle_auto_renew",
-  "purchase_dedicated_number", "purchase_esim", "topup_esim",
+  "purchase_dedicated_number", "purchase_esim", "topup_esim", "purchase_premium_esim", "renew_premium_esim", "get_premium_install_code",
   "purchase_proxy", "rotate_proxy_ip", "renew_proxy", "topup_proxy",
-  "regenerate_proxy_password", "create_proxy_list", "update_proxy_list", "delete_proxy_list",
+  "regenerate_proxy_password", "manage_proxy_list",
   "create_deposit",
 ];
 
@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 describe("structuredContent matches outputSchema for every tool (sandbox)", () => {
-  it("drives all 29 tools over the protocol and validates each result against its declared schema", async () => {
+  it("drives all 30 tools over the protocol and validates each result against its declared schema", async () => {
     const fetchSpy = vi.fn(() => Promise.reject(new Error("network must not be touched")));
     vi.stubGlobal("fetch", fetchSpy);
     const client = await sandbox();
@@ -69,19 +69,28 @@ describe("structuredContent matches outputSchema for every tool (sandbox)", () =
     await call("topup_esim", { esim_id: esim });
     await call("topup_esim", { esim_id: esim, topup_product_id: "prod_topup_5gb", max_price_cents: 1400 });
     await call("get_esim_status", { esim_id: esim, include_qr: true });
+    await call("search_esim_plans", { premium: true });
+    const pes = sc(await call("purchase_premium_esim", { plan_type: "data", months: 1, number_country: "us", max_price_cents: 14900 })).premium_esim.id;
+    await call("get_esim_status", { esim_id: pes }); // setting_up
     await call("search_proxies", { type: "all" });
     const prx = sc(await call("purchase_proxy", { plan_id: "plan_US5GB30D", max_price_cents: 1800 })).proxy.id;
     await new Promise((r) => setTimeout(r, READY_AFTER_MS + 100));
     await call("keep_number", { rental_id: toKeep, max_price_cents: 1000 });
+    await call("get_premium_install_code", { esim_id: pes });
+    await call("get_esim_status", { esim_id: pes, include_numbers: true });
+    await call("renew_premium_esim", { esim_id: pes, months: 1, max_price_cents: 14900 });
+    await call("toggle_auto_renew", { rental_id: pes, auto_renew: true, max_price_cents: 14900 });
+    await call("toggle_auto_renew", { rental_id: pes, auto_renew: false });
+    await call("list_orders", { kind: "premium_esim", status: "active" });
     await call("get_proxy_status", { proxy_id: prx });
     await call("topup_proxy", { proxy_id: prx, additional_gb: 2, max_price_cents: 798 });
     await call("renew_proxy", { proxy_id: prx, max_price_cents: 1800 });
     await call("regenerate_proxy_password", { proxy_id: prx });
-    const list = sc(await call("create_proxy_list", { proxy_id: prx, name: "la", country: "US", city: "Los Angeles" })).list.id;
-    await call("update_proxy_list", { proxy_id: prx, list_id: list, rotation_period_seconds: -1 });
+    const list = sc(await call("manage_proxy_list", { action: "create", proxy_id: prx, name: "la", country: "US", city: "Los Angeles" })).list.id;
+    await call("manage_proxy_list", { action: "update", proxy_id: prx, list_id: list, rotation_period_seconds: -1 });
     await call("regenerate_proxy_password", { proxy_id: prx, list_id: list });
     await call("get_proxy_status", { proxy_id: prx });
-    await call("delete_proxy_list", { proxy_id: prx, list_id: list });
+    expect(sc(await call("manage_proxy_list", { action: "delete", proxy_id: prx, list_id: list }))).toEqual({ action: "delete", proxy_id: prx, list_id: list });
     const dedPrx = sc(await call("purchase_proxy", { plan_id: "plan_DEDUSNY30D", max_price_cents: 6900 })).proxy.id;
     await call("toggle_auto_renew", { rental_id: dedPrx, auto_renew: true });
     await call("rotate_proxy_ip", { proxy_id: dedPrx });
@@ -113,6 +122,9 @@ describe("price commitment at the protocol boundary", () => {
       { name: "renew_proxy", arguments: { proxy_id: "prx_1" } },
       { name: "topup_proxy", arguments: { proxy_id: "prx_1", additional_gb: 1 } },
       { name: "re_rent_rental", arguments: { rental_id: "ren_1" } },
+      { name: "purchase_premium_esim", arguments: { plan_type: "data", months: 1, number_country: "GB" } },
+      { name: "purchase_premium_esim", arguments: { plan_type: "data", months: 3, number_country: "GB", max_price_cents: 14900 } },
+      { name: "renew_premium_esim", arguments: { esim_id: "pes_1", months: 1 } },
       { name: "rent_number", arguments: { service_id: "svc_telegram", max_price_cents: 0 } },
     ]) {
       const res = await client.callTool(call);
@@ -143,19 +155,21 @@ describe("owner controls (sandbox behaves like live)", () => {
     expect(text(acct)).toContain("Access:          View (VOIDMOB_READ_ONLY");
   });
 
-  it("toolsets: only the chosen groups plus account, deposits, orders and geo", async () => {
+  it("toolsets: only the chosen groups plus account, deposits and orders; get_geo with proxy", async () => {
     const counts: Array<[string, number, string[]]> = [
-      ["sms", 13, ["get_verification_code"]],
-      ["numbers", 9, []],
-      ["esim", 9, ["buy_travel_esim"]],
-      ["proxy", 16, ["setup_mobile_proxy"]],
-      ["sms,proxy", 23, ["get_verification_code", "setup_mobile_proxy"]],
+      ["sms", 12, ["get_verification_code"]],
+      ["numbers", 8, []],
+      ["esim", 12, ["buy_private_esim"]],
+      ["proxy", 14, ["setup_mobile_proxy"]],
+      ["sms,proxy", 21, ["get_verification_code", "setup_mobile_proxy"]],
     ];
     for (const [sets, n, prompts] of counts) {
       const client = await sandbox(parseControls({ VOIDMOB_TOOLSETS: sets }));
       const names = (await client.listTools()).tools.map((t) => t.name);
       expect(names, sets).toHaveLength(n);
-      expect(names, sets).toEqual(expect.arrayContaining(["get_account", "create_deposit", "get_deposit", "list_orders", "get_geo"]));
+      expect(names, sets).toEqual(expect.arrayContaining(["get_account", "create_deposit", "get_deposit", "list_orders"]));
+      if (sets.includes("proxy")) expect(names, sets).toContain("get_geo");
+      else expect(names, sets).not.toContain("get_geo");
       const listed = client.getServerCapabilities()?.prompts ? (await client.listPrompts()).prompts.map((p) => p.name).sort() : [];
       expect(listed, sets).toEqual([...prompts].sort());
     }
@@ -214,23 +228,49 @@ describe("resources and prompts", () => {
     expect(await read("voidmob://guides/proxies")).toContain("_c_US");
     expect(await read("voidmob://guides/proxies")).toContain("socks5");
     expect(await read("voidmob://guides/sms")).toContain("refunded");
-    expect(await read("voidmob://guides/esim")).toContain("LPA:1$");
+    const esim = await read("voidmob://guides/esim");
+    expect(esim).toContain("LPA:1$");
+    for (const part of ["## Premium eSIMs", "get_premium_install_code", "kind='premium_esim'", "toggle_auto_renew", "sandbox deposit"]) {
+      expect(esim).toContain(part);
+    }
+    expect(await read("voidmob://guides/errors")).toContain("RENEWAL_IN_PROGRESS");
+    expect(await read("voidmob://guides/proxies")).toContain("manage_proxy_list");
   });
 
   it("offers three prompts, each with the confirm-the-price step", async () => {
     const client = await sandbox();
     const { prompts } = await client.listPrompts();
-    expect(prompts.map((p) => p.name).sort()).toEqual(["buy_travel_esim", "get_verification_code", "setup_mobile_proxy"]);
+    expect(prompts.map((p) => p.name).sort()).toEqual(["buy_private_esim", "get_verification_code", "setup_mobile_proxy"]);
     const args: Record<string, Record<string, string>> = {
       get_verification_code: { service: "Telegram" },
       setup_mobile_proxy: { country: "DE", usage: "sticky sessions" },
-      buy_travel_esim: { destination: "JP", days: "10", data_gb: "5" },
+      buy_private_esim: { destination: "JP", days: "10", data_gb: "5" },
     };
     for (const p of prompts) {
       const got = await client.getPrompt({ name: p.name, arguments: args[p.name] });
       const body = (got.messages[0].content as { text: string }).text;
       expect(body, p.name).toContain("wait for an explicit yes");
       expect(body, p.name).toContain("max_price_cents");
+    }
+  });
+
+  it("buy_private_esim recommends a data plan or a Premium eSIM, with factual copy and every argument optional", async () => {
+    const client = await sandbox();
+    const read = async (args: Record<string, string>) =>
+      ((await client.getPrompt({ name: "buy_private_esim", arguments: args })).messages[0].content as { text: string }).text;
+    const trip = await read({ destination: "JP", days: "10", data_gb: "5" });
+    expect(trip).toContain("country='JP' for a 2-letter code, otherwise query='JP', min_days=10, min_data_gb=5");
+    const open = await read({});
+    expect(open).toContain("ask where I am going");
+    for (const body of [trip, open]) {
+      for (const step of [
+        "neither needs ID", "Private Gateway", "real phone numbers", "search_esim_plans with premium=true",
+        "cannot be cancelled", "the term starts at purchase, not at install", "purchase_premium_esim with plan_type, months, number_country and max_price_cents",
+        "get_premium_install_code (this marks the eSIM installed for good)", "include_qr=true",
+      ]) {
+        expect(body).toContain(step);
+      }
+      expect(body).not.toMatch(/untraceable|anonymous|anonymity|invisible|undetectable/i);
     }
   });
 });

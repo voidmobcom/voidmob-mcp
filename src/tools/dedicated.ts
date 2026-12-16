@@ -132,7 +132,7 @@ export function registerDedicatedTools(server: McpServer, ctx: ToolContext) {
     level: "view",
     title: "Dedicated number countries",
     description:
-      "List countries where dedicated numbers are offered, with your monthly price and stock status. A dedicated number is a private number that receives SMS " +
+      "List countries with dedicated numbers, your monthly price and stock. A dedicated number is a private number that receives SMS " +
       "from ALL services, renews monthly, and stays yours until you stop renewing. Next: show the user the price, then purchase_dedicated_number with it as max_price_cents.",
     inputSchema: {},
     outputSchema: SearchDedicatedCountriesOutput,
@@ -145,13 +145,12 @@ export function registerDedicatedTools(server: McpServer, ctx: ToolContext) {
     title: "Buy a dedicated number",
     description:
       "Buy a dedicated monthly number in a country from search_dedicated_countries, charged to your balance immediately for the first month. " +
-      "Requires max_price_cents: the monthly price you showed the user and they approved; if the price is now higher, nothing is charged and the new price comes back to re-confirm. " +
-      "There is no cancel or refund - to stop paying, leave auto_renew off and let the month run out. Returns a ded_ id - call get_rental with it (and wait_seconds to wait for the next SMS) to read incoming SMS.",
+      "Requires max_price_cents: the monthly price the user approved. No cancel or refund: to stop paying, leave auto_renew off and let the month run out. " +
+      "Returns a ded_ id: read its SMS with get_rental (wait_seconds waits for the next one).",
     inputSchema: {
-      country: z.string().min(2).max(40).describe("Country code or name from search_dedicated_countries (e.g. 'us', 'uk', 'germany')"),
+      country: z.string().min(2).max(40).describe("Code or name from search_dedicated_countries (e.g. 'us', 'uk', 'germany')"),
       auto_renew: z.boolean().default(false).describe(
-        "Charge the next month automatically at the end of each monthly period (ask the user first). " +
-        "An app connection can never turn it on: such a purchase is refused with nothing charged.",
+        "Charge each next month automatically (ask the user first). An app connection can never turn it on (refused, nothing charged).",
       ),
       max_price_cents: MaxPriceCents,
     },
